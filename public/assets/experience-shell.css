@@ -18,12 +18,12 @@ body.experience-shell .work-page .topbar {
 }
 
 body.experience-shell .work-page #landing-stage {
-  padding-top: calc(var(--header-height) + 46px);
+  padding-top: calc(var(--header-height) + 18px);
 }
 
 body.experience-shell .work-page .rc-tl,
 body.experience-shell .work-page .rc-tr {
-  top: calc(var(--header-height) + 64px);
+  top: calc(var(--header-height) + 22px);
 }
 
 body.experience-shell .work-page .folder-content {

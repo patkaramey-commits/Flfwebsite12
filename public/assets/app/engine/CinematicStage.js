@@ -20,7 +20,7 @@ import { CinematicGradeShader } from '../shaders/cinematicGradeShader.js';
 import { createRgbaGradeMaterial } from '../shaders/rgbaGradeShader.js';
 import { createCavemanShadowMaterial, createGodRayMaterial, } from '../shaders/shadowAndEmberShader.js';
 import { createPhotorealisticFireMaterial, createCharredWoodEmberMaterial, } from '../shaders/photorealisticFireShader.js';
-import { createVolumetricFogMaterial, createDepthTextTexture, createDepthTextMaterial, } from '../shaders/fogAndTextShader.js';
+import { createVolumetricFogMaterial, createCaveVolumetricFogMaterial, createDepthTextTexture, createDepthTextMaterial, } from '../shaders/fogAndTextShader.js';
 import { createShadowNightSkyMaterial, createShadowTheatreMaterial, createShadowPuppetsMaterial, createShadowForegroundMaterial, createShadowDesertGroundMaterial, createShadowFirepitMaterial, } from '../shaders/shadowTheatreShader.js';
 import { createWalnutWorkbenchTexture, createZoetropeWoodMaterial, createZoetropeShadowMaterial, createZoetropeDrumMaterial, } from '../shaders/zoetropeShader.js';
 import { createLanternBgMaterial, createLanternDrumLensMaterial, createLanternLampMaterial, createLanternBeamsMaterial, } from '../shaders/lanternShader.js';
@@ -456,15 +456,23 @@ export class CinematicStage {
         this.caveMoundMesh.position.set(0, 2.15, -4.4);
         this.caveMoundMesh.renderOrder = 5.3;
         this.caveMoundMesh.visible = false;
-        // Layer 5b: Background Atmospheric Haze drifting gently around cave entrance (co-planar with cave mound)
-        this.backMistMat = createVolumetricFogMaterial({
-            coolColor: 0x3a1d12,
-            warmColor: 0xa65a36,
-            speed: 0.022,
+        // Layer 5b (Background Fog): Dense volumetric cave fog physically BEHIND caveman & headline
+        this.backMistMat = createCaveVolumetricFogMaterial({
+            layerRole: 0.0,
+            density: 0.77,
+            movement: 0.92,
+            fireIllum: 0.55,
+            speed: 0.22,
+            noiseScale: 2.15,
+            planeAspect: 38 / 17,
+            lightUv: [0.5, 0.36],
+            lightRadius: 2.10,
+            seed: [2.4, 7.1],
+            isMobile: this.isMobile,
         });
         this.backMistMesh = new THREE.Mesh(planeGeo, this.backMistMat);
-        this.backMistMesh.scale.set(36, 15, 1);
-        this.backMistMesh.position.set(0, 0.55, -4.38);
+        this.backMistMesh.scale.set(38, 17, 1);
+        this.backMistMesh.position.set(0, 0.40, -4.38);
         this.backMistMesh.renderOrder = 5.6;
         this.backMistMesh.visible = false;
         this.godRayMat = createGodRayMaterial();
@@ -488,15 +496,23 @@ export class CinematicStage {
         this.cavemanShadowMesh.position.set(0, -2.95, -4.33);
         this.cavemanShadowMesh.renderOrder = 6.5;
         this.cavemanShadowMesh.visible = false;
-        // Layer 5 (Scene 02): Midground Volumetric Smoke drifting behind & partially around caveman
-        this.midSmokeMat = createVolumetricFogMaterial({
-            coolColor: 0x331a10,
-            warmColor: 0xa65a36,
-            speed: -0.028,
+        // Layer 5 (Midground Fog): Flowing volumetric clouds surrounding the caveman & campfire
+        this.midSmokeMat = createCaveVolumetricFogMaterial({
+            layerRole: 1.0,
+            density: 0.77,
+            movement: 0.92,
+            fireIllum: 0.55,
+            speed: 0.38,
+            noiseScale: 2.75,
+            planeAspect: 30 / 12.5,
+            lightUv: [0.5, 0.41],
+            lightRadius: 2.15,
+            seed: [19.3, 4.6],
+            isMobile: this.isMobile,
         });
         this.midSmokeMesh = new THREE.Mesh(planeGeo, this.midSmokeMat);
-        this.midSmokeMesh.scale.set(28, 7.6, 1);
-        this.midSmokeMesh.position.set(0, -0.65, -4.32);
+        this.midSmokeMesh.scale.set(30, 12.5, 1);
+        this.midSmokeMesh.position.set(0, -0.85, -4.32);
         this.midSmokeMesh.renderOrder = 6.6;
         this.midSmokeMesh.visible = false;
         // Layer 6 (Scene 02): Caveman Character locked co-planar to cave floor (z = -4.30) so he NEVER slides across the ground during scroll
@@ -505,8 +521,8 @@ export class CinematicStage {
             despill: 0.94,
             fireResponse: 1.05,
             sparkResponse: 0.85,
-            rimLight: 0.92,
-            suppressBakedFlame: 0.85,
+            rimLight: 0.0,
+            suppressBakedFlame: 1.0,
         });
         this.cavemanMat.uniforms.uFireCenter.value.set(0.5, 0.14);
         this.cavemanMesh = new THREE.Mesh(planeGeo, this.cavemanMat);
@@ -539,15 +555,25 @@ export class CinematicStage {
         this.fireMesh.position.set(0, -1.85, -4.24);
         this.fireMesh.renderOrder = 8.0;
         this.fireMesh.visible = false;
-        // Layer 8 (Scene 02): Dense Foreground Volumetric Fog
-        this.fgFogMat = createVolumetricFogMaterial({
-            coolColor: 0x3b1f13,
-            warmColor: 0xa65a36,
-            speed: 0.036,
+        // Layer 8 (Foreground Fog): Rolling volumetric fog sweeping across the cave floor in front of caveman & fire
+        this.fgFogMat = createCaveVolumetricFogMaterial({
+            layerRole: 2.0,
+            density: 0.77,
+            movement: 0.92,
+            fireIllum: 0.55,
+            speed: 0.56,
+            noiseScale: 3.30,
+            planeAspect: 26 / 10.5,
+            lightUv: [0.5, 0.56],
+            lightRadius: 2.20,
+            seed: [37.8, 12.9],
+            clearZone: [0.5, 0.72, 0.15, 0.26],
+            clearStrength: 0.48,
+            isMobile: this.isMobile,
         });
         this.fgFogMesh = new THREE.Mesh(planeGeo, this.fgFogMat);
-        this.fgFogMesh.scale.set(24, 6.0, 1);
-        this.fgFogMesh.position.set(0, -1.25, -3.65);
+        this.fgFogMesh.scale.set(26, 10.5, 1);
+        this.fgFogMesh.position.set(0, -2.55, -3.45);
         this.fgFogMesh.renderOrder = 8.4;
         this.fgFogMesh.visible = false;
         // Scene 01 Foreground Hands (Exceptionally sharp at focal plane, with physical micro-normal spark lighting)
@@ -782,7 +808,7 @@ export class CinematicStage {
             }, undefined, reject);
         });
         let staticDone = 0;
-        const totalStatic = 27;
+        const totalStatic = 28;
         const track = async (url, opts) => {
             const tex = await loadTex(url, opts);
             staticDone++;
@@ -796,7 +822,7 @@ export class CinematicStage {
         const caveArchFile = this.isMobile
             ? '/assets/img/s2_farhills.webp'
             : `${envFolder}/s2_farhills_4k.webp`;
-        const [vista, mtn, valley, cliffAlbedo, microRockAlbedo, curtainL, curtainR, rockyGround, caveMound, handL, handR, s3Sky, s3Theatre, s3ClothMatte, s3King, s3Queen, s3FirepitRaw, s3FgLeftRaw, s3FgRightRaw, s4Drum, s5Bg, s5DrumLens, s5Lamp, s6Room, s6Audience, s7Stage, s7Logo,] = await Promise.all([
+        const [vista, mtn, valley, cliffAlbedo, microRockAlbedo, curtainL, curtainR, rockyGround, caveMound, handL, handR, manCleanPlate, s3Sky, s3Theatre, s3ClothMatte, s3King, s3Queen, s3FirepitRaw, s3FgLeftRaw, s3FgRightRaw, s4Drum, s5Bg, s5DrumLens, s5Lamp, s6Room, s6Audience, s7Stage, s7Logo,] = await Promise.all([
             track(vistaFile, { mipmaps: false }),
             track(`${envFolder}/distant_mountains.webp`, { mipmaps: false }),
             track(`${envFolder}/landscape_valley.webp`, { mipmaps: false }),
@@ -808,6 +834,7 @@ export class CinematicStage {
             track(caveArchFile, { mipmaps: true }),
             track('/assets/img/s1_handL.webp', { mipmaps: true }),
             track('/assets/img/s1_handR.webp', { mipmaps: true }),
+            track('/assets/img/man/man_00.webp', { mipmaps: false }),
             track('/assets/aistudio/s3_sky_bbfd0657.webp', { mipmaps: false }),
             track('/assets/aistudio/s3_theatre_3978d16f.webp', { mipmaps: true }),
             track('/assets/aistudio/s3_cloth_matte_ad693cde.webp', { mipmaps: false }),
@@ -915,6 +942,8 @@ export class CinematicStage {
         this.caveMoundMat.uniforms.uMap.value = caveMound;
         this.handLeftMat.uniforms.uMap.value = handL;
         this.handRightMat.uniforms.uMap.value = handR;
+        this.cavemanMat.uniforms.uCleanPlate.value = manCleanPlate;
+        this.cavemanMat.uniforms.uHasCleanPlate.value = 1.0;
         this.s3SkyMat.uniforms.uMap.value = s3Sky;
         this.s3TheatreMat.uniforms.uTheatreMap.value = s3Theatre;
         this.s3TheatreMat.uniforms.uClothMatteMap.value = s3ClothMatte;
@@ -1197,12 +1226,13 @@ export class CinematicStage {
             .copy(this.rig.camera.position)
             .addScaledVector(this.camForward, handsDist - 0.10)
             .addScaledVector(this.camUp, -0.02);
-        // Sharp realistic flint collision flash envelope: peaks tightly at P=0.16..0.19, fades smoothly
-        const strikePeak = THREE.MathUtils.smoothstep(progress, 0.138, 0.168) *
-            (1.0 - THREE.MathUtils.smoothstep(progress, 0.205, 0.295));
+        // Sharp realistic flint collision flash envelope: peaks tightly at P=0.15..0.185, then hands off seamlessly to the single hero spark
+        const strikePeak = THREE.MathUtils.smoothstep(progress, 0.138, 0.166) *
+            (1.0 - THREE.MathUtils.smoothstep(progress, 0.188, 0.232));
         const strikeAfterglow = THREE.MathUtils.smoothstep(progress, 0.15, 0.19) *
-            (1.0 - THREE.MathUtils.smoothstep(progress, 0.26, 0.35)) *
-            0.38;
+            (1.0 - THREE.MathUtils.smoothstep(progress, 0.25, 0.34)) *
+            0.36;
+        // Hand & cave illumination stays warm during recoil, while the visual impact flash hands off cleanly at P=0.22
         const strikeLightIntensity = Math.min(1.25, strikePeak * 1.05 + strikeAfterglow);
         // Optical Depth of Field: 50mm f/2.8 bokeh behind hands in Scene 01, transitioning smoothly
         // to subtle distant optical defocus on far mountains/sky while cave, rocks & caveman stay razor-sharp!
@@ -1256,35 +1286,45 @@ export class CinematicStage {
             this.handRightMat.uniforms.uSparkUv.value.set(0.49, 0.50);
             this.handRightMat.uniforms.uTime.value = this.elapsed;
         }
-        // 5. Continuous Hero Falling Spark (P = 0.14 -> P = 0.665, preserved verbatim)
+        // 5. Single Unified Living Cinematic Flame-Ember Spark (constantly alive with thermal drift -> melts into logs)
         let heroSparkOpacity = 0;
-        let heroSparkScale = 0.9;
+        let heroSparkScale = 1.0;
         let heroSparkStreak = 0.0;
         if (progress < 0.48) {
-            const birth = THREE.MathUtils.smoothstep(progress, 0.145, 0.205);
-            const streakIn = THREE.MathUtils.smoothstep(progress, 0.23, 0.33);
-            const hoverDrift = Math.sin(this.elapsed * 3.4) * 0.03 * streakIn;
+            const birth = THREE.MathUtils.smoothstep(progress, 0.176, 0.224);
+            const streakIn = THREE.MathUtils.smoothstep(progress, 0.245, 0.355);
+            // Continuous organic figure-8 thermal float so the spark is NEVER static even if scrolling pauses
+            const aliveDriftX = (Math.sin(this.elapsed * 3.1) * 0.026 + Math.cos(this.elapsed * 5.4) * 0.011) * (0.45 + 0.55 * streakIn);
+            const aliveDriftY = Math.sin(this.elapsed * 4.3 + 0.8) * 0.022 * (0.45 + 0.55 * streakIn);
+            const pulseScale = 1.0 + Math.sin(this.elapsed * 7.8) * 0.045;
+            heroSparkScale = THREE.MathUtils.lerp(0.62, 1.08, THREE.MathUtils.smoothstep(progress, 0.18, 0.34)) * pulseScale;
+            // Offset upward by +0.26 * scaleY so the living ember nucleus (at vUv.y = 0.24) sits at the exact strikeOriginPos
+            const coreAlignUp = 0.26 * heroSparkScale * 1.55;
             this.heroSparkPos
                 .copy(this.rig.camera.position)
-                .addScaledVector(this.camForward, 4.42)
-                .addScaledVector(this.camRight, hoverDrift)
-                .addScaledVector(this.camUp, 0.02);
+                .addScaledVector(this.camForward, handsDist - 0.12)
+                .addScaledVector(this.camRight, aliveDriftX)
+                .addScaledVector(this.camUp, -0.02 + coreAlignUp + aliveDriftY);
             heroSparkOpacity = birth;
-            heroSparkScale = THREE.MathUtils.lerp(0.46, 0.96, THREE.MathUtils.smoothstep(progress, 0.17, 0.32));
             heroSparkStreak = streakIn * 1.0;
         }
         else {
-            const dropT = THREE.MathUtils.clamp((progress - 0.48) / (0.652 - 0.48), 0, 1);
+            const dropT = THREE.MathUtils.clamp((progress - 0.48) / (0.648 - 0.48), 0, 1);
             const ease = dropT * dropT * (3 - 2 * dropT);
+            const pulseScale = 1.0 + Math.sin(this.elapsed * 8.4) * 0.04;
+            heroSparkScale = THREE.MathUtils.lerp(1.08, 0.56, dropT) * pulseScale;
+            const coreAlignUp = 0.26 * heroSparkScale * 1.55;
             this.tmpDropStart
                 .copy(this.rig.camera.position)
-                .addScaledVector(this.camForward, 4.42)
-                .addScaledVector(this.camUp, 0.05);
-            this.heroSparkPos.set(THREE.MathUtils.lerp(this.tmpDropStart.x, 0, ease) + Math.sin(dropT * Math.PI) * 0.07, THREE.MathUtils.lerp(this.tmpDropStart.y, -2.82, ease), THREE.MathUtils.lerp(this.tmpDropStart.z, -4.22, ease));
-            const touchFade = 1.0 - THREE.MathUtils.smoothstep(progress, 0.648, 0.675);
+                .addScaledVector(this.camForward, handsDist - 0.12)
+                .addScaledVector(this.camUp, -0.02 + coreAlignUp);
+            // Graceful organic S-curve glide into the hearth with continuous air-eddy flutter
+            const flutterX = Math.sin(this.elapsed * 3.8 + dropT * 6.0) * 0.032 * (1.0 - dropT * 0.85);
+            this.heroSparkPos.set(THREE.MathUtils.lerp(this.tmpDropStart.x, 0, ease) + Math.sin(dropT * Math.PI) * 0.085 + flutterX, THREE.MathUtils.lerp(this.tmpDropStart.y, -2.84 + coreAlignUp * 0.45, ease), THREE.MathUtils.lerp(this.tmpDropStart.z, -4.22, ease));
+            // Dissolves smoothly right as it ignites the live ember bed (never parks statically on the logs!)
+            const touchFade = 1.0 - THREE.MathUtils.smoothstep(progress, 0.625, 0.658);
             heroSparkOpacity = touchFade;
-            heroSparkScale = THREE.MathUtils.lerp(0.96, 0.56, dropT);
-            heroSparkStreak = (1.0 - dropT * 0.72) * 1.0;
+            heroSparkStreak = (1.0 - dropT * 0.68) * 1.0;
         }
         // 6. Upper 3D Displaced PBR Cave & Cliff Overhang (100% OPAQUE — exits top of frame via pure camera descent!)
         this.cliffMesh.visible = progress < 0.72;
@@ -1392,7 +1432,7 @@ export class CinematicStage {
         }
         if (this.backMistMesh.visible) {
             this.backMistMat.uniforms.uTime.value = this.elapsed;
-            this.backMistMat.uniforms.uOpacity.value = mistEnvelope * (0.14 + fireIntensity * 0.26);
+            this.backMistMat.uniforms.uOpacity.value = mistEnvelope * (0.50 + fireIntensity * 0.26);
             this.backMistMat.uniforms.uFireIntensity.value = fireIntensity;
             this.backMistMat.uniforms.uFlicker.value = flicker;
         }
@@ -1425,7 +1465,7 @@ export class CinematicStage {
         }
         if (this.midSmokeMesh.visible) {
             this.midSmokeMat.uniforms.uTime.value = this.elapsed;
-            this.midSmokeMat.uniforms.uOpacity.value = mistEnvelope * (0.12 + fireIntensity * 0.28);
+            this.midSmokeMat.uniforms.uOpacity.value = mistEnvelope * (0.44 + fireIntensity * 0.28);
             this.midSmokeMat.uniforms.uFireIntensity.value = fireIntensity;
             this.midSmokeMat.uniforms.uFlicker.value = flicker;
         }
@@ -1442,6 +1482,7 @@ export class CinematicStage {
             this.cavemanMesh.scale.set(5.31, curH, 1);
             this.cavemanMesh.position.set(0, 0.12 + (curH - baseH) * 0.5, -4.30);
             this.cavemanMat.uniforms.uOpacity.value = 1.0;
+            this.cavemanMat.uniforms.uManFrame.value = this.currentManFrame >= 0 ? this.currentManFrame : targetMan;
             this.cavemanMat.uniforms.uFireIntensity.value = fireIntensity * 1.05;
             this.cavemanMat.uniforms.uFlicker.value = flicker;
             this.cavemanMat.uniforms.uSparkIntensity.value = travelingSparkGlow * 0.65;
@@ -1476,45 +1517,28 @@ export class CinematicStage {
             this.charEmberMat.uniforms.uTime.value = this.elapsed;
         }
         const procFireAlpha = isShadowsWorld
-            ? 0.90 * shadowsFireFade
-            : THREE.MathUtils.smoothstep(progress, 0.67, 0.80);
+            ? 0.92 * shadowsFireFade
+            : THREE.MathUtils.smoothstep(progress, 0.66, 0.79);
         this.photorealFireMesh.visible = procFireAlpha > 0.01;
         if (this.photorealFireMesh.visible) {
             const growth = isShadowsWorld
                 ? 1.0
-                : THREE.MathUtils.lerp(0.36, 1.0, THREE.MathUtils.smoothstep(progress, 0.67, 0.94));
-            this.photorealFireMesh.scale.set(2.15 * growth * activeFireScale, 2.25 * growth * activeFireScale, 1);
-            this.photorealFireMesh.position.set(0, activeFireY - 0.08 * activeFireScale + 0.92 * growth * activeFireScale, activeFireZ);
+                : THREE.MathUtils.lerp(0.38, 1.0, THREE.MathUtils.smoothstep(progress, 0.66, 0.94));
+            this.photorealFireMesh.scale.set(2.42 * growth * activeFireScale, 2.58 * growth * activeFireScale, 1);
+            this.photorealFireMesh.position.set(0.02, activeFireY - 0.16 * activeFireScale + 1.04 * growth * activeFireScale, activeFireZ);
             this.photorealFireMat.uniforms.uTime.value = this.elapsed;
-            this.photorealFireMat.uniforms.uOpacity.value = procFireAlpha * (isShadowsWorld ? 0.88 : 0.95);
+            this.photorealFireMat.uniforms.uOpacity.value = procFireAlpha * (isShadowsWorld ? 0.92 : 0.98);
             this.photorealFireMat.uniforms.uIntensity.value = isShadowsWorld
-                ? 0.94
-                : 0.88 + fireIntensity * 0.35 + zoomFireBoost * 0.55;
+                ? 0.96
+                : 0.94 + fireIntensity * 0.34 + zoomFireBoost * 0.52;
             this.photorealFireMat.uniforms.uFlicker.value = flicker;
         }
-        const flameLoopAlpha = isShadowsWorld
-            ? 0.56 * shadowsFireFade
-            : THREE.MathUtils.smoothstep(progress, 0.69, 0.82) * 0.38;
-        this.fireMesh.visible = flameLoopAlpha > 0.01;
-        if (this.fireMesh.visible) {
-            const fireIndex = this.reducedMotion
-                ? 12
-                : Math.floor((this.elapsed * 20) % FIRE_FRAME_COUNT);
-            const fireRes = this.pipeline.getFrame('fire', fireIndex, 1);
-            if (fireRes.bitmap) {
-                this.uploadFireBitmap(fireRes.bitmap, fireRes.index);
-            }
-            const flameGrowth = isShadowsWorld
-                ? 0.98
-                : THREE.MathUtils.lerp(0.32, 0.96, THREE.MathUtils.smoothstep(progress, 0.69, 0.94));
-            this.fireMesh.scale.set(2.32 * flameGrowth * activeFireScale, 1.92 * flameGrowth * activeFireScale, 1);
-            this.fireMesh.position.set(0, activeFireY + 0.62 * flameGrowth * activeFireScale, activeFireZ + 0.01);
-            this.fireMat.uniforms.uOpacity.value = flameLoopAlpha;
-            this.fireMat.uniforms.uTime.value = this.elapsed;
-        }
+        // Retire the stiff 20fps sprite overlay (which carried static baked logs & chroma halo)
+        // so 100% of the campfire is continuously fluid GPU procedural flame + live embers
+        this.fireMesh.visible = false;
         if (this.fgFogMesh.visible) {
             this.fgFogMat.uniforms.uTime.value = this.elapsed;
-            this.fgFogMat.uniforms.uOpacity.value = mistEnvelope * (0.10 + fireIntensity * 0.24);
+            this.fgFogMat.uniforms.uOpacity.value = mistEnvelope * (0.56 + fireIntensity * 0.30);
             this.fgFogMat.uniforms.uFireIntensity.value = fireIntensity;
             this.fgFogMat.uniforms.uFlicker.value = flicker;
         }

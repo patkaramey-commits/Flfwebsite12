@@ -8,7 +8,7 @@ import * as THREE from '../vendor.js';
 const streakVertexShader = /* glsl */ `
   attribute vec3 aVel;       // Initial ejection velocity vector
   attribute vec4 aParams;    // x: delay, y: lifetime, z: drag, w: widthScale
-  attribute vec4 aMisc;      // x: lengthScale, y: seed, z: isFragment (0=streak, 1=fragment), w: burstMode (0=scroll-burst, 1=live-micro)
+  attribute vec4 aMisc;      // x: lengthScale, y: seed, z: isFragment (0=curved arc, 1=ember fragment), w: burstMode (0=scroll-burst, 1=live-micro)
 
   uniform vec3 uOrigin;
   uniform float uBurstTime;      // Scroll-synchronized elapsed seconds since stone impact
@@ -24,6 +24,29 @@ const streakVertexShader = /* glsl */ `
   varying float vSeed;
   varying float vIsFrag;
   varying float vSpeedNorm;
+  varying float vPop;
+
+  // Evaluate curved 3D ballistic trajectory with aerodynamic drag, gravity droop & subtle air curl
+  vec3 evalBallisticPos(float t, vec3 vel0, float drag, float seed) {
+    float expDrag = exp(-drag * t);
+    float dragInt = (1.0 - expDrag) / max(0.001, drag);
+    float turbPhase = t * 10.5 + seed * 43.0;
+    vec3 turb = vec3(
+      sin(turbPhase) * 0.14 + cos(turbPhase * 1.9 + seed * 17.0) * 0.055,
+      cos(turbPhase * 0.85 + 1.3) * 0.06,
+      sin(turbPhase * 1.2 + 2.7) * 0.08
+    ) * (t * t);
+    // Tiny scatter right along the flint contact seam so sparks don't all emanate from a mathematical pinhole
+    vec3 seamOffset = vec3(
+      (fract(seed * 19.7) - 0.5) * 0.06,
+      (fract(seed * 31.3) - 0.5) * 0.12,
+      (fract(seed * 47.1) - 0.5) * 0.04
+    );
+    return uOrigin + seamOffset
+      + vel0 * dragInt
+      + vec3(0.0, -0.5 * uGravity * t * t, 0.0)
+      + turb;
+  }
 
   void main() {
     vUv = uv;
@@ -37,17 +60,18 @@ const streakVertexShader = /* glsl */ `
     float lengthScale = aMisc.x;
     float isLive = aMisc.w;
 
+    // Continuous real-time spark physics so stone kindling NEVER freezes into static mid-air sparks!
+    // Primary burst sparks cycle organically when paused at contact while still reacting smoothly to scroll progress.
+    float cycle = life * 1.32;
+    float timeDrive = uTime * (isLive > 0.5 ? 1.24 : 1.08);
     float age = 0.0;
     float modeAlpha = 1.0;
-
     if (isLive < 0.5) {
-      // Primary scroll-driven radial flint collision burst
-      age = uBurstTime - delay;
+      // Combine scroll-driven burst timing with continuous live motion so sparks keep flying & burning out naturally
+      age = mod(uBurstTime * 0.85 + timeDrive + vSeed * cycle * 5.0, cycle) - delay * 0.45;
       modeAlpha = uOpacity;
     } else {
-      // Subtle continuous micro-sparks crackling right at contact seam during collision window
-      float cycle = life * 1.15;
-      age = mod(uTime * 1.15 + vSeed * cycle * 7.0, cycle) - delay * 0.25;
+      age = mod(timeDrive + vSeed * cycle * 7.0, cycle) - delay * 0.25;
       modeAlpha = uLiveIntensity * uOpacity;
     }
 
@@ -55,81 +79,68 @@ const streakVertexShader = /* glsl */ `
       vAlpha = 0.0;
       vTemp = 0.0;
       vSpeedNorm = 0.0;
+      vPop = 0.0;
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
 
     float normAge = clamp(age / life, 0.0, 1.0);
+    float alongT = uv.y; // 1.0 = hot leading tip, 0.0 = cooling trailing tail
 
-    // Ballistic kinematics with exponential aerodynamic drag + gravity
-    float expDrag = exp(-drag * age);
-    float dragIntegral = (1.0 - expDrag) / max(0.001, drag);
+    // Crisp 120fps cinema shutter exposure along the curved ballistic path (varied, delicate, never thick rain-sticks)
+    float streakDur = (isLive > 0.5 ? 0.022 : 0.042) * lengthScale * mix(0.60, 1.25, 1.0 - normAge * 0.45);
+    float sampleAge = vIsFrag > 0.5
+      ? age
+      : max(0.0, age - (1.0 - alongT) * streakDur);
 
-    // Subtle organic air-current turbulence curl
-    float turbPhase = age * 7.5 + vSeed * 37.0;
-    vec3 turb = vec3(
-      sin(turbPhase) * 0.075,
-      cos(turbPhase * 0.82 + 1.3) * 0.04,
-      sin(turbPhase * 1.15 + 2.7) * 0.05
-    ) * (age * age);
+    vec3 worldPos = evalBallisticPos(sampleAge, aVel, drag, vSeed);
+    vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
+    vec2 ndcPos = clipPos.xy / max(0.0001, clipPos.w);
 
-    vec3 headPos = uOrigin
-      + aVel * dragIntegral
-      + vec3(0.0, -0.5 * uGravity * age * age, 0.0)
-      + turb;
-
-    vec3 vel = aVel * expDrag + vec3(0.0, -uGravity * age, 0.0);
-    float speed = length(vel);
-    vSpeedNorm = clamp(speed * 0.28, 0.0, 1.0);
-
-    // Compute camera-billboarded ribbon aligned to instantaneous 3D velocity vector
-    vec4 headClip = projectionMatrix * modelViewMatrix * vec4(headPos, 1.0);
-    vec2 headNdc = headClip.xy / max(0.0001, headClip.w);
-
-    // Motion-blurred tail position along negative velocity vector (shutter exposure ~1/48s)
-    float streakDur = (isLive > 0.5 ? 0.026 : 0.048) * lengthScale * mix(0.65, 1.35, 1.0 - normAge * 0.35);
-    vec3 tailPos = headPos - vel * streakDur;
-    vec4 tailClip = projectionMatrix * modelViewMatrix * vec4(tailPos, 1.0);
-    vec2 tailNdc = tailClip.xy / max(0.0001, tailClip.w);
-
-    // Screen-space tangent direction (aspect-corrected so ribbons never distort on ultrawide/mobile)
-    vec2 deltaScreen = (headNdc - tailNdc) * vec2(uAspect, 1.0);
-    float screenLen = length(deltaScreen);
-    vec2 dir = screenLen > 0.0001
-      ? deltaScreen / screenLen
-      : normalize(vec2(aVel.x, aVel.y) + vec2(0.001));
+    // Local tangent along the curved trajectory so the ribbon bends gracefully with gravity & air curl
+    float dtTan = 0.006;
+    vec3 pNext = evalBallisticPos(sampleAge + dtTan, aVel, drag, vSeed);
+    vec3 pPrev = evalBallisticPos(max(0.0, sampleAge - dtTan), aVel, drag, vSeed);
+    vec4 cNext = projectionMatrix * modelViewMatrix * vec4(pNext, 1.0);
+    vec4 cPrev = projectionMatrix * modelViewMatrix * vec4(pPrev, 1.0);
+    vec2 dScreen = ((cNext.xy / max(0.0001, cNext.w)) - (cPrev.xy / max(0.0001, cPrev.w))) * vec2(uAspect, 1.0);
+    float dLen = length(dScreen);
+    vec2 dir = dLen > 0.00008 ? dScreen / dLen : normalize(vec2(aVel.x, aVel.y) + vec2(0.001));
     vec2 perp = vec2(-dir.y, dir.x);
 
-    // Perspective distance scale
-    vec4 mvPos = modelViewMatrix * vec4(headPos, 1.0);
+    vec3 instVel = aVel * exp(-drag * age) + vec3(0.0, -uGravity * age, 0.0);
+    vSpeedNorm = clamp(length(instVel) * 0.25, 0.0, 1.0);
+
+    vec4 mvPos = modelViewMatrix * vec4(worldPos, 1.0);
     float distScale = 4.65 / max(0.8, -mvPos.z);
 
-    // Irregular fragments stay compact; streaks elongate into razor-fine incandescent golden needles
-    float baseWidth = (vIsFrag > 0.5 ? 0.0105 : 0.0038) * widthScale * distScale;
-    float minLen = (vIsFrag > 0.5 ? baseWidth * 1.4 : baseWidth * 3.0);
-    float maxLen = vIsFrag > 0.5 ? baseWidth * 2.2 : 0.30 * lengthScale * distScale;
-    float finalLen = clamp(screenLen, minLen, maxLen);
+    if (vIsFrag > 0.5) {
+      // Compact velocity-stretched incandescent molten micro-ember fleck
+      float fragSize = 0.0048 * widthScale * distScale * mix(1.12, 0.55, normAge);
+      vec2 offsetAspect = dir * (position.y * 3.1 * fragSize) + perp * (position.x * 1.25 * fragSize);
+      vec2 finalNdc = ndcPos + offsetAspect / vec2(uAspect, 1.0);
+      gl_Position = vec4(finalNdc * clipPos.w, clipPos.z, clipPos.w);
+    } else {
+      // Razor-fine curved photographic incandescent filament tapering cleanly from molten tip to wispy ember tail
+      float baseWidth = 0.00235 * widthScale * distScale;
+      float widthTaper = mix(0.16, 1.12, pow(alongT, 0.85));
+      vec2 offsetAspect = perp * (position.x * 2.0 * baseWidth * widthTaper);
+      vec2 finalNdc = ndcPos + offsetAspect / vec2(uAspect, 1.0);
+      gl_Position = vec4(finalNdc * clipPos.w, clipPos.z, clipPos.w);
+    }
 
-    // Taper tail width cleanly so sparks look like crisp photographic spark filaments
-    float alongT = uv.y; // 1.0 = leading hot tip, 0.0 = trailing tail
-    float widthTaper = vIsFrag > 0.5 ? 1.0 : mix(0.24, 1.0, pow(alongT, 0.72));
+    // Physical blackbody cooling: brief white-gold birth -> molten orange -> glowing ember red
+    float tempCurve = pow(max(0.0, 1.0 - normAge), 1.32);
+    float crackle = 0.82 + 0.18 * sin(uTime * 42.0 + vSeed * 91.0 + normAge * 18.0);
+    // Occasional carbon-oxidation terminal flare right before burnout (characteristic of real flint/pyrite sparks)
+    float popWindow = smoothstep(0.66, 0.78, normAge) * (1.0 - smoothstep(0.78, 0.90, normAge));
+    vPop = step(0.64, fract(vSeed * 13.7)) * popWindow;
 
-    vec2 offsetAspect =
-      dir * ((alongT - 1.0) * finalLen) +
-      perp * (position.x * 2.0 * baseWidth * widthTaper);
+    vTemp = clamp(tempCurve * crackle + vPop * 0.42, 0.0, 1.0);
 
-    vec2 finalNdc = headNdc + offsetAspect / vec2(uAspect, 1.0);
-    gl_Position = vec4(finalNdc * headClip.w, headClip.z, headClip.w);
-
-    // Physical blackbody cooling temperature: brief white-hot birth -> rich golden-orange -> crimson
-    float tempCurve = pow(max(0.0, 1.0 - normAge), 1.15);
-    float crackle = 0.85 + 0.15 * sin(uTime * 38.0 + vSeed * 91.0 + normAge * 14.0);
-    vTemp = clamp(tempCurve * crackle, 0.0, 1.0);
-
-    // Rapid birth, smooth natural fadeout
-    float envIn = smoothstep(0.0, 0.035, normAge);
-    float envOut = 1.0 - smoothstep(0.50, 1.0, normAge);
-    float shimmer = 0.78 + 0.22 * sin(vSeed * 43.0 + age * 28.0);
+    float envIn = smoothstep(0.0, 0.025, normAge);
+    float envOut = 1.0 - smoothstep(0.45, 1.0, normAge);
+    float shimmer = 0.74 + 0.26 * sin(vSeed * 53.0 + age * 34.0);
     vAlpha = envIn * envOut * modeAlpha * shimmer;
   }
 `;
@@ -140,17 +151,13 @@ const streakFragmentShader = /* glsl */ `
   varying float vSeed;
   varying float vIsFrag;
   varying float vSpeedNorm;
-
-  float hash12(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-  }
+  varying float vPop;
 
   void main() {
     if (vAlpha < 0.008) {
       discard;
     }
 
-    // vUv.x: 0..1 across width, vUv.y: 0=tail -> 1=hot leading tip
     float dx = (vUv.x - 0.5) * 2.0;
     float along = vUv.y;
 
@@ -158,41 +165,48 @@ const streakFragmentShader = /* glsl */ `
     float coreHot = 0.0;
 
     if (vIsFrag > 0.5) {
-      // Irregular tumbling faceted glowing flint fragment (never a smooth round dot!)
+      // Photorealistic glowing molten ember droplet: bright teardrop core + soft fiery halo
       vec2 p = (vUv - 0.5) * 2.0;
-      float ang = atan(p.y, p.x) + vSeed * 6.2831;
-      float facet = 0.72 + 0.28 * sin(ang * 3.0 + vSeed * 19.0) * cos(ang * 2.0 - vSeed * 11.0);
-      float r = length(p * vec2(1.15, 0.88)) / max(0.35, facet);
-      shape = smoothstep(1.0, 0.18, r);
-      coreHot = smoothstep(0.55, 0.05, r);
+      float r = length(vec2(p.x * 1.25, p.y * 0.95));
+      if (r > 1.0) discard;
+      float emberCore = exp(-r * r * 6.5);
+      float emberHalo = exp(-r * r * 2.1) * 0.52 * (1.0 - smoothstep(0.55, 1.0, r));
+      shape = emberCore + emberHalo;
+      coreHot = exp(-r * r * 11.0);
     } else {
-      // Razor-sharp incandescent spark streak: bright intense head, fine glowing tapering filament tail
-      float crossProfile = exp(-dx * dx * 5.8);
-      float headCap = smoothstep(1.0, 0.86, along);
-      float tailFade = pow(smoothstep(0.0, 0.92, along), 1.35);
+      // Photographic incandescent curved filament: tight molten bead at tip + sputtering cooling tail
+      float crossCore = exp(-dx * dx * 6.8);
+      float crossHalo = exp(-dx * dx * 1.8) * 0.34;
+      float headCap = smoothstep(1.0, 0.89, along);
+      float tailFade = pow(smoothstep(0.0, 0.94, along), 1.50);
 
-      // Subtle hot leading droplet right at the spark tip
-      vec2 tipD = vec2(dx * 1.15, (along - 0.88) * 6.5);
-      float tipCore = exp(-dot(tipD, tipD) * 1.9);
+      // Subtle sputtering luminance variation along the trail like real oxidizing iron/flint sparks
+      float sputter = 0.80 + 0.20 * sin(along * 19.0 + vSeed * 67.0);
 
-      shape = crossProfile * tailFade * headCap * 0.88 + tipCore * 0.95;
-      coreHot = tipCore * 0.9 + crossProfile * pow(along, 2.2) * 0.55;
+      // Hot leading molten droplet right at the tip
+      vec2 tipD = vec2(dx * 1.05, (along - 0.91) * 7.2);
+      float tipBead = exp(-dot(tipD, tipD) * 2.3);
+      // Soft radial bloom when spark pops near burnout
+      float popGlow = vPop * exp(-dot(tipD * 0.52, tipD * 0.52) * 2.0) * 0.85;
+
+      shape = (crossCore + crossHalo) * tailFade * headCap * sputter * 0.88 + tipBead * 1.12 + popGlow;
+      coreHot = clamp(tipBead * 0.96 + popGlow * 0.72 + crossCore * pow(along, 2.8) * 0.44, 0.0, 1.0);
     }
 
-    // Blackbody incandescent gradient: rich crimson -> fiery orange -> bright golden-yellow -> selective white-hot tip
-    float localTemp = clamp(vTemp * mix(0.45, 1.05, along), 0.0, 1.0);
+    // Authentic molten blackbody palette (deep crimson -> rich fiery orange -> warm amber -> white-hot tip only!)
+    float localTemp = clamp(vTemp * mix(0.28, 1.08, pow(along, 0.85)), 0.0, 1.0);
 
-    vec3 cCrimson = vec3(0.75, 0.08, 0.005);
-    vec3 cOrange  = vec3(1.00, 0.30, 0.02);
-    vec3 cGold    = vec3(1.00, 0.68, 0.14);
-    vec3 cWhite   = vec3(1.00, 0.94, 0.78);
+    vec3 cCrimson = vec3(0.58, 0.05, 0.004);
+    vec3 cOrange  = vec3(0.98, 0.24, 0.015);
+    vec3 cAmber   = vec3(1.00, 0.54, 0.08);
+    vec3 cWhite   = vec3(1.00, 0.94, 0.76);
 
-    vec3 col = mix(cCrimson, cOrange, smoothstep(0.05, 0.42, localTemp));
-    col = mix(col, cGold, smoothstep(0.38, 0.78, localTemp));
-    col = mix(col, cWhite, smoothstep(0.78, 0.99, localTemp) * coreHot * 0.82);
+    vec3 col = mix(cCrimson, cOrange, smoothstep(0.04, 0.36, localTemp));
+    col = mix(col, cAmber, smoothstep(0.36, 0.74, localTemp));
+    col = mix(col, cWhite, smoothstep(0.76, 0.98, localTemp) * coreHot * 0.88);
 
-    // Controlled HDR radiance boost: golden-orange trails stay rich & saturated while hottest tips trigger selective bloom
-    float hdrBoost = mix(1.0, 2.35, coreHot * localTemp) * (0.85 + 0.30 * vSpeedNorm);
+    // Rich saturated orange-amber tails; only tiny hottest leading droplets bloom white-gold
+    float hdrBoost = mix(0.92, 2.15, coreHot * localTemp) * (0.85 + 0.25 * vSpeedNorm);
     col *= hdrBoost;
 
     float alpha = clamp(shape * vAlpha, 0.0, 1.0);
@@ -218,15 +232,14 @@ export function createCollisionStreakMaterial() {
             uTime: { value: 0 },
             uLiveIntensity: { value: 0 },
             uOpacity: { value: 0 },
-            uGravity: { value: 6.85 },
+            uGravity: { value: 13.8 },
             uAspect: { value: 16 / 9 },
         },
     });
 }
 /**
- * Compact White-Hot Central Ignition Core right at the physical flint collision seam.
- * Asymmetric micro-plasma core + crisp directional rays + restrained golden glow.
- * Never a flat circular orb or screen-washing explosion.
+ * Compact Molten Central Ignition Core right at the physical flint collision seam.
+ * Asymmetric micro-plasma crackle + fiery orange scatter along the vertical stone contact line.
  */
 const flashVertexShader = /* glsl */ `
   varying vec2 vUv;
@@ -261,35 +274,47 @@ const flashFragmentShader = /* glsl */ `
       discard;
     }
 
+    // Tight, irregular flint-strike crack shimmer — ZERO static round blob, ZERO flat horizontal flare!
     vec2 p = (vUv - 0.5) * 2.0;
-    float r = length(p);
-    if (r > 1.0) discard;
+    // Narrow vertical flint-contact crevice shape that dances & jitters along the stone edge
+    vec2 jit = vec2(
+      sin(uTime * 29.0) * 0.05 + cos(uTime * 43.0) * 0.03,
+      cos(uTime * 23.0) * 0.08 + sin(uTime * 37.0) * 0.04
+    );
+    vec2 crackP = vec2((p.x + jit.x) * 2.45, (p.y + jit.y) * 1.18);
+    float r = length(crackP);
+    float edgeFade =
+      smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.84, vUv.x) *
+      smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.84, vUv.y);
+    if (edgeFade < 0.002) discard;
 
-    float ang = atan(p.y, p.x);
+    float ang = atan(crackP.y, crackP.x);
 
-    // Asymmetric jagged flint-contact ignition spikes (never a uniform sphere)
-    float rayN1 = noise(vec2(cos(ang) * 4.2 + uTime * 3.5, sin(ang) * 4.2 - uTime * 2.8));
-    float rayN2 = noise(vec2(cos(ang * 2.0) * 6.5, sin(ang * 2.0) * 6.5 + uTime * 5.0));
-    float spikes = pow(clamp(rayN1 * 0.65 + rayN2 * 0.35, 0.0, 1.0), 1.8);
+    // High-frequency asymmetric crackling micro-sparks dancing along the flint seam
+    float rayN1 = noise(vec2(cos(ang) * 5.2 + uTime * 11.5, sin(ang) * 5.2 - uTime * 8.4));
+    float rayN2 = noise(vec2(cos(ang * 2.0) * 9.6 - uTime * 9.2, sin(ang * 2.0) * 9.6 + uTime * 13.4));
+    float spikes = pow(clamp(rayN1 * 0.55 + rayN2 * 0.45, 0.0, 1.0), 2.3);
 
-    // 1. Small razor-sharp white-hot flint contact ignition point (never a big white orb!)
-    float whiteCore = exp(-r * r * 145.0);
-    // 2. Compact jagged molten golden-orange inner contact burst
-    float innerBurst = exp(-r * mix(14.5, 6.8, spikes)) * (0.45 + 0.65 * spikes);
-    // 3. Restrained warm fiery scatter tightly around the stone contact seam
-    float softGlow = exp(-r * 5.2) * (1.0 - smoothstep(0.45, 1.0, r)) * 0.20;
-    // 4. Crisp horizontal flint strike micro-glint
-    float glint = exp(-abs(p.y) * 44.0) * exp(-abs(p.x) * 4.8) * 0.26;
+    // Rapid intermittent flint-strike crackle pulse (constantly snapping on/off like real iron/flint sparks!)
+    float snapWave = noise(vec2(uTime * 14.0, 3.7)) * 0.65 + noise(vec2(uTime * 27.5, 9.1)) * 0.35;
+    float cracklePulse = mix(0.24, 1.0, smoothstep(0.28, 0.82, snapWave));
 
-    float flicker = 0.88 + 0.12 * sin(uTime * 31.0) * cos(uTime * 19.3);
+    // 1. Tiny jittering white-gold ignition pinpoint (never a large static white ball!)
+    float pinCore = exp(-r * r * 185.0) * (0.45 + 0.85 * rayN2) * cracklePulse;
+    // 2. Jagged fiery amber spark tendrils shooting out along the seam
+    float seamTendrils = exp(-r * mix(11.0, 4.2, spikes)) * (0.28 + 0.92 * spikes) * (0.55 + 0.45 * cracklePulse);
+    // 3. Soft warm orange bounce glow on the inner edges of the stones
+    float mist = noise(p * 3.8 - vec2(0.0, uTime * 3.2));
+    float stoneBounce = exp(-length(p) * 3.0) * (0.65 + 0.45 * mist) * edgeFade * 0.32;
 
     vec3 col = vec3(0.0);
-    col += vec3(1.00, 0.32, 0.03) * softGlow * 0.95;
-    col += vec3(1.00, 0.58, 0.12) * (innerBurst * 1.45 + glint * 1.05);
-    col += vec3(1.00, 0.96, 0.86) * whiteCore * 2.65;
+    col += vec3(0.92, 0.24, 0.020) * (stoneBounce * 1.15);
+    col += vec3(1.00, 0.48, 0.065) * (seamTendrils * 1.28);
+    col += vec3(1.00, 0.82, 0.36)  * (seamTendrils * 0.40 + pinCore * 0.58);
+    col += vec3(1.00, 0.96, 0.84)  * pinCore * 1.35;
 
-    col *= uIntensity * flicker;
-    float alpha = clamp((whiteCore + innerBurst * 0.78 + softGlow + glint) * uIntensity, 0.0, 1.0);
+    col *= uIntensity;
+    float alpha = clamp((pinCore + seamTendrils * 0.78 + stoneBounce) * uIntensity, 0.0, 1.0);
     if (alpha < 0.005) discard;
 
     gl_FragColor = vec4(col, alpha);
@@ -412,3 +437,153 @@ export function createBokehDustMaterial(pixelRatio) {
         },
     });
 }
+/**
+ * Cinematic GPU-Animated Falling Spark Wake & Drifting Micro-Ember Filaments.
+ * Replaces round point-sprite dots with razor-fine velocity-stretched incandescent
+ * golden-amber spark streaks and swirling cooling embers peeling off the hero spark.
+ */
+const fallingTrailVertexShader = /* glsl */ `
+  attribute vec4 aTrailData; // x: phase01, y: spreadX, z: widthScale, w: kind (0=fine streak, 1=curling ember fleck)
+  attribute vec3 aTrailSeed; // x: seedA, y: seedB, z: spreadZ
+
+  uniform vec3 uSparkPos;
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform float uWakeLength;
+  uniform float uAspect;
+
+  varying vec2 vUv;
+  varying float vLife;
+  varying float vAlpha;
+  varying float vSeed;
+  varying float vKind;
+
+  vec3 evalWakePos(float life, float spreadX, float spreadZ, float seedA, float seedB, float kind) {
+    float rise = pow(life, 1.12) * (1.20 + uWakeLength * 2.95);
+    float curlFreq = 4.6 + seedA * 4.2;
+    float driftAmp = mix(0.05, 0.68, pow(life, 1.18)) * (kind > 0.5 ? 1.65 : 1.05);
+    float windX =
+      sin(uTime * 2.8 + life * curlFreq + seedA * 18.0) * driftAmp +
+      cos(uTime * 1.7 - life * 6.5 + seedB * 11.0) * driftAmp * 0.35 +
+      spreadX * pow(life, 0.82) * (kind > 0.5 ? 1.45 : 0.85);
+    float windZ = cos(uTime * 2.1 + life * 3.8 + seedB * 14.0) * 0.18 * life + spreadZ * life;
+    return uSparkPos + vec3(windX, rise, windZ);
+  }
+
+  void main() {
+    vUv = uv;
+    vSeed = aTrailSeed.x;
+    vKind = aTrailData.w;
+
+    if (uOpacity < 0.005) {
+      vAlpha = 0.0;
+      vLife = 1.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+
+    float speed = mix(0.55, 1.05, aTrailSeed.y);
+    float life = fract(aTrailData.x + uTime * speed * 0.42);
+    vLife = life;
+
+    float alongT = uv.y; // 1.0 = leading (hotter, closer to spark), 0.0 = trailing tail (higher up)
+    float segLen = vKind > 0.5
+      ? mix(0.018, 0.036, aTrailSeed.y) * (1.0 - life * 0.45)
+      : mix(0.045, 0.115, aTrailSeed.y) * (1.0 - life * 0.35);
+
+    // Sample curved path from leading head (life) back to trailing tail (life + segLen)
+    float sampleLife = clamp(life + (1.0 - alongT) * segLen, 0.0, 1.0);
+    vec3 worldPos = evalWakePos(sampleLife, aTrailData.y, aTrailSeed.z, aTrailSeed.x, aTrailSeed.y, vKind);
+
+    vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
+    vec2 ndcPos = clipPos.xy / max(0.0001, clipPos.w);
+
+    float dt = 0.008;
+    vec3 pNext = evalWakePos(min(1.0, sampleLife + dt), aTrailData.y, aTrailSeed.z, aTrailSeed.x, aTrailSeed.y, vKind);
+    vec3 pPrev = evalWakePos(max(0.0, sampleLife - dt), aTrailData.y, aTrailSeed.z, aTrailSeed.x, aTrailSeed.y, vKind);
+    vec4 cNext = projectionMatrix * modelViewMatrix * vec4(pNext, 1.0);
+    vec4 cPrev = projectionMatrix * modelViewMatrix * vec4(pPrev, 1.0);
+    vec2 dScreen = ((cNext.xy / max(0.0001, cNext.w)) - (cPrev.xy / max(0.0001, cPrev.w))) * vec2(uAspect, 1.0);
+    float dLen = length(dScreen);
+    vec2 dir = dLen > 0.00008 ? dScreen / dLen : vec2(0.0, 1.0);
+    vec2 perp = vec2(-dir.y, dir.x);
+
+    vec4 mvPos = modelViewMatrix * vec4(worldPos, 1.0);
+    float distScale = 4.6 / max(0.9, -mvPos.z);
+
+    float baseW = (vKind > 0.5 ? 0.0032 : 0.0021) * aTrailData.z * distScale;
+    float taper = vKind > 0.5
+      ? sin(alongT * 3.14159)
+      : mix(0.12, 1.08, pow(alongT, 0.78));
+    vec2 offsetAspect = perp * (position.x * 2.0 * baseW * taper);
+    vec2 finalNdc = ndcPos + offsetAspect / vec2(uAspect, 1.0);
+    gl_Position = vec4(finalNdc * clipPos.w, clipPos.z, clipPos.w);
+
+    float envIn = smoothstep(0.0, 0.06, life);
+    float envOut = 1.0 - smoothstep(0.38, 1.0, life);
+    float twinkle = 0.65 + 0.35 * sin(uTime * (12.0 + aTrailSeed.x * 16.0) + aTrailSeed.y * 41.0);
+    vAlpha = envIn * envOut * uOpacity * twinkle;
+  }
+`;
+const fallingTrailFragmentShader = /* glsl */ `
+  varying vec2 vUv;
+  varying float vLife;
+  varying float vAlpha;
+  varying float vSeed;
+  varying float vKind;
+
+  void main() {
+    if (vAlpha < 0.006) {
+      discard;
+    }
+
+    float dx = (vUv.x - 0.5) * 2.0;
+    float along = vUv.y;
+
+    float core = exp(-dx * dx * 7.2);
+    float halo = exp(-dx * dx * 1.9) * 0.34;
+    float endSoft = smoothstep(0.0, 0.16, along) * smoothstep(1.0, 0.84, along);
+    float tailCurve = vKind > 0.5 ? sin(along * 3.14159) : pow(smoothstep(0.0, 0.92, along), 1.45);
+    float headBead = exp(-dot(vec2(dx * 1.1, (along - 0.86) * 5.2), vec2(dx * 1.1, (along - 0.86) * 5.2)) * 2.5);
+
+    float shape = (core + halo) * tailCurve * endSoft * 0.86 + headBead * (vKind > 0.5 ? 0.55 : 0.95);
+
+    // Authentic blackbody cooling: champagne white-gold near hero spark -> warm amber -> glowing deep orange ember
+    float heat = clamp((1.0 - vLife * 0.88) * mix(0.45, 1.08, along), 0.0, 1.0);
+    vec3 cEmber = vec3(0.76, 0.16, 0.015);
+    vec3 cAmber = vec3(1.00, 0.54, 0.09);
+    vec3 cGold  = vec3(1.00, 0.86, 0.48);
+    vec3 cWhite = vec3(1.00, 0.97, 0.86);
+
+    vec3 col = mix(cEmber, cAmber, smoothstep(0.08, 0.48, heat));
+    col = mix(col, cGold, smoothstep(0.48, 0.82, heat));
+    col = mix(col, cWhite, smoothstep(0.82, 1.0, heat) * headBead * 0.85);
+    col *= mix(0.85, 1.75, heat * headBead);
+
+    float alpha = clamp(shape * vAlpha, 0.0, 1.0);
+    if (alpha < 0.006) {
+      discard;
+    }
+
+    gl_FragColor = vec4(col * alpha, alpha);
+  }
+`;
+export function createFallingTrailMaterial() {
+    return new THREE.ShaderMaterial({
+        vertexShader: fallingTrailVertexShader,
+        fragmentShader: fallingTrailFragmentShader,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+            uSparkPos: { value: new THREE.Vector3(0, 21.6, 3.5) },
+            uTime: { value: 0 },
+            uOpacity: { value: 0 },
+            uWakeLength: { value: 1.0 },
+            uAspect: { value: 16 / 9 },
+        },
+    });
+}
+

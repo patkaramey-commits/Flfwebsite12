@@ -6,6 +6,12 @@ const vertexShader = /* glsl */ `
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
+/**
+ * Cinematic Living Molten Ember & Flame-Seed Shader (Zero Flat Flare)
+ * Renders a single organic, writhing incandescent spark ember with double-domain-warped
+ * liquid-fire wisps licking upward off its crown, breathing surface convection, and
+ * soft volumetric smoky cave-air atmospheric glow — continuously alive even when paused.
+ */
 const fragmentShader = /* glsl */ `
   uniform float uTime;
   uniform float uOpacity;
@@ -15,17 +21,19 @@ const fragmentShader = /* glsl */ `
 
   varying vec2 vUv;
 
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
   }
 
-  float noise(vec2 p) {
+  float vnoise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     return mix(
-      mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
-      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+      mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+      mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x),
       u.y
     );
   }
@@ -33,71 +41,102 @@ const fragmentShader = /* glsl */ `
   float fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
+    float norm = 0.0;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
     for (int i = 0; i < 4; i++) {
-      v += a * noise(p);
-      p = p * 2.1 + vec2(1.7, 9.2);
+      v += a * vnoise(p);
+      norm += a;
+      p = rot * p * 2.04 + vec2(11.7, 19.3);
       a *= 0.5;
     }
-    return v;
+    return v / norm;
   }
 
   void main() {
-    // Crisp teardrop incandescent spark core with tapering luminous upward trail
-    vec2 center = vec2(0.5, 0.22);
-    vec2 d = vUv - center;
+    if (uOpacity < 0.005) {
+      discard;
+    }
 
-    // Subtle organic aerodynamic sway along the rising plasma trail (+Y)
-    float trailNorm = clamp(d.y / 0.76, 0.0, 1.0);
-    float sway = sin(uTime * 7.8 + d.y * 14.0 + uSeed) * 0.012 * smoothstep(0.0, 0.45, max(0.0, d.y));
-    d.x += sway;
+    // Core sits at lower third (0.5, 0.24) on a tall portrait-friendly plane (1.05 : 1.35)
+    // leaving ample vertical room for the curling flame crown & rising liquid-fire wake
+    vec2 center = vec2(0.5, 0.24);
+    vec2 rawD = vUv - center;
+    vec2 d = vec2(rawD.x * 1.05, rawD.y * 1.28);
 
-    // Teardrop elongation: crisp rounded tip at bottom, smoothly tapered top neck
-    float tearX = d.x * mix(2.25, 3.10, smoothstep(-0.04, 0.14, d.y));
-    float tearY = d.y * (d.y < 0.0 ? 2.10 : 1.18);
-    float angle = atan(tearY, tearX);
-    float facet = fbm(vec2(cos(angle) * 2.6 + uTime * 1.6, sin(angle) * 2.6 - uTime * 2.4));
-    float emberDist = length(vec2(tearX, tearY)) * (0.84 + facet * 0.30);
+    // Soft zero-boundary edge feather so the quad border is 100% invisible
+    float quadEnv =
+      smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.88, vUv.x) *
+      smoothstep(0.0, 0.10, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
 
-    // 1. Intense white-hot incandescent core (triggers selective HDR lens bloom)
-    float whiteCore = exp(-emberDist * 38.0);
+    // Continuous aerodynamic sway & rising thermal curl (always alive with uTime!)
+    float riseNorm = clamp(d.y / 0.88, 0.0, 1.0);
+    float sway =
+      sin(uTime * 5.6 - d.y * 9.5 + uSeed) * 0.024 * smoothstep(0.0, 0.36, max(0.0, d.y)) +
+      cos(uTime * 8.9 - d.y * 16.0 + uSeed * 2.3) * 0.010 * smoothstep(0.06, 0.55, max(0.0, d.y));
+    vec2 ds = vec2(d.x + sway, d.y);
 
-    // 2. Molten golden-amber teardrop flame body
-    float crust = fbm(d * 30.0 - vec2(0.0, uTime * 5.6));
-    float emberBody = exp(-emberDist * 16.5) * (0.72 + 0.42 * crust);
+    // 1. Sculpted molten ember teardrop nucleus (compact, jewel-hot ember seed — NOT a puffy white ball!)
+    float dropStretch = mix(1.18, 1.72, uStreak);
+    vec2 coreP = vec2(ds.x * 3.15, ds.y * (ds.y < 0.0 ? 3.85 : 2.65 / dropStretch));
+    float ang = atan(coreP.y, coreP.x);
+    float facet = fbm(vec2(cos(ang) * 2.4 + uTime * 2.8, sin(ang) * 2.4 - uTime * 4.2 + uSeed));
+    float breath = 0.90 + 0.10 * sin(uTime * 12.2 + uSeed);
+    float rCore = length(coreP) * (0.82 + facet * 0.36) * breath;
 
-    // 3. Restrained warm golden atmospheric scatter (tight falloff — never a flat red disc!)
-    float scatterDist = length(d * vec2(1.65, 1.15));
-    float scatter = exp(-scatterDist * 13.5) * 0.30;
+    // Razor-crisp white-gold incandescent heart + textured liquid-molten orange-gold ember shell
+    float whiteCore = exp(-rCore * rCore * 220.0);
+    float surfaceConvection = fbm(coreP * 11.5 - vec2(0.0, uTime * 6.8));
+    float emberBody = exp(-rCore * 12.5) * (0.62 + 0.56 * surfaceConvection);
 
-    // 4. Naturally tapering luminous plasma wake streaming upward (+Y)
-    float wakeWidth = mix(0.020, 0.0028, pow(trailNorm, 0.68));
-    float filamentNoise = fbm(vec2(d.x * 32.0, d.y * 10.5 - uTime * 11.5));
-    float wake = exp(-abs(d.x) / max(0.0022, wakeWidth))
-      * smoothstep(-0.01, 0.03, d.y)
-      * (1.0 - smoothstep(0.08, 0.76, d.y))
-      * (0.42 + 0.85 * filamentNoise)
-      * uStreak;
+    // 2. Double-domain-warped living flame tongue & curling fire-wisps licking off the ember crown
+    float w1 = fbm(vec2(ds.x * 7.8, ds.y * 5.2 - uTime * 5.4 + uSeed)) - 0.5;
+    float w2 = fbm(vec2(ds.x * 14.5 + w1 * 1.5, ds.y * 8.8 - uTime * 8.2)) - 0.5;
+    vec2 flameP = vec2(ds.x + w1 * 0.058 * (0.35 + riseNorm) + w2 * 0.026, ds.y);
 
-    // 5. Fine glowing micro-sparks peeling off the flanks of the tapering wake
-    float wispBand = exp(-abs(abs(d.x) - 0.022 * (1.0 - trailNorm * 0.65)) * 95.0)
-      * smoothstep(0.04, 0.16, d.y)
-      * (1.0 - smoothstep(0.22, 0.66, d.y))
-      * smoothstep(0.48, 0.86, filamentNoise)
-      * uStreak * 0.65;
+    // Flame height grows gracefully from a lively dancing candle-flicker (hover) into a sweeping comet flame (descent)
+    float flameLen = mix(0.28, 0.80, uStreak);
+    float fNorm = clamp(flameP.y / max(0.12, flameLen), 0.0, 1.0);
+    float flameHalfW = mix(0.052, 0.003, pow(fNorm, 0.58)) * mix(0.86, 1.04, uStreak);
+    float tongueNoise = fbm(vec2(flameP.x * 18.0, flameP.y * 8.0 - uTime * 9.0 + uSeed));
 
-    // 6. Delicate horizontal cinema anamorphic glint
-    float glint = exp(-abs(d.y) * 115.0) * exp(-abs(d.x) * 13.0) * 0.24 * uIntensity;
+    float mainFlame =
+      exp(-abs(flameP.x) / max(0.003, flameHalfW)) *
+      smoothstep(-0.03, 0.04, flameP.y) *
+      (1.0 - smoothstep(0.16, 1.0, fNorm)) *
+      (0.36 + 0.98 * tongueNoise) *
+      quadEnv;
 
+    // Secondary curling outer wisp that peels off the side of the flame plume
+    float wispSide = sin(uTime * 4.6 + ds.y * 12.0) * 0.038 * fNorm;
+    float wispNoise = fbm(vec2((ds.x - wispSide) * 22.0, ds.y * 10.5 - uTime * 10.2 + 5.2));
+    float outerWisp =
+      exp(-abs(ds.x - wispSide) / max(0.004, flameHalfW * 1.38)) *
+      smoothstep(0.03, 0.14, ds.y) *
+      (1.0 - smoothstep(0.24, 0.92, fNorm)) *
+      smoothstep(0.42, 0.78, wispNoise) *
+      0.80 * quadEnv;
+
+    // 3. Soft radial volumetric smoky cave-air atmospheric glow (100% organic, ZERO flat horizontal flare!)
+    float rScatter = length(vec2(d.x * 1.18, (d.y - 0.04) * 1.02));
+    float smokeTex = fbm(vec2(d.x * 3.4 + uTime * 0.40, d.y * 3.4 - uTime * 0.75));
+    float innerHalo = exp(-rScatter * 5.8) * (0.68 + 0.44 * smokeTex) * 0.34 * quadEnv;
+    float outerMist = exp(-rScatter * 2.5) * (0.65 + 0.48 * smokeTex) * 0.13 * quadEnv;
+
+    // Rich cinema blackbody fire palette: deep crimson-ember -> saturated fire orange -> molten gold -> tight champagne-white heart
     vec3 col = vec3(0.0);
-    col += vec3(0.95, 0.36, 0.05) * (scatter * 0.72 + wispBand * 0.9);
-    col += vec3(1.00, 0.62, 0.14) * (emberBody * 0.95 + wake * 0.95 + wispBand * 0.4);
-    col += vec3(1.00, 0.86, 0.48) * (emberBody * 0.65 + wake * 0.45 + glint);
-    col += vec3(1.00, 0.98, 0.92) * whiteCore * 1.75;
+    col += vec3(0.90, 0.20, 0.018) * (outerMist * 1.15 + innerHalo * 0.95 + outerWisp * 0.92);
+    col += vec3(1.00, 0.44, 0.045) * (emberBody * 1.05 + mainFlame * 1.02 + outerWisp * 0.52);
+    col += vec3(1.00, 0.76, 0.24)  * (emberBody * 0.55 + mainFlame * pow(1.0 - fNorm, 1.45) * 0.80);
+    col += vec3(1.00, 0.95, 0.80)  * (whiteCore * 1.55 + mainFlame * pow(1.0 - fNorm, 3.6) * 0.30);
 
-    float flicker = 0.90 + 0.10 * sin(uTime * 21.0 + uSeed) * cos(uTime * 13.7);
+    float flicker = 0.86 + 0.14 * sin(uTime * 18.5 + uSeed) * cos(uTime * 11.7 + uSeed * 1.7);
     col *= uIntensity * flicker;
 
-    float alpha = clamp((whiteCore + emberBody * 0.88 + scatter * 0.55 + wake * 0.85 + wispBand + glint) * uOpacity, 0.0, 1.0);
+    float alpha = clamp(
+      (whiteCore + emberBody * 0.88 + mainFlame * 0.92 + outerWisp * 0.76 + innerHalo * 0.55 + outerMist * 0.30) * uOpacity,
+      0.0,
+      1.0
+    );
     if (alpha < 0.005) {
       discard;
     }
@@ -117,8 +156,8 @@ export function createVolumetricSparkMaterial() {
         uniforms: {
             uTime: { value: 0 },
             uOpacity: { value: 0 },
-            uIntensity: { value: 1.25 },
-            uStreak: { value: 0.4 },
+            uIntensity: { value: 1.18 },
+            uStreak: { value: 0.0 },
             uSeed: { value: 1.37 },
         },
     });

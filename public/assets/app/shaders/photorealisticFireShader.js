@@ -14,88 +14,156 @@ const fireFragmentShader = /* glsl */ `
 
   varying vec2 vUv;
 
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  // Precision-safe hash for infinite seamless live flame animation
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
   }
 
-  float noise(vec2 p) {
+  // Smooth quintic value noise (zero blockiness in bright flame curls)
+  float vnoise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     return mix(
-      mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+      mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+      mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x),
       u.y
     );
   }
 
-  float fbm(vec2 p) {
+  const mat2 ROT = mat2(0.84, -0.54, 0.54, 0.84);
+
+  float fbm4(vec2 p) {
     float v = 0.0;
     float a = 0.5;
-    mat2 rot = mat2(0.86, -0.5, 0.5, 0.86);
-    for (int i = 0; i < 5; i++) {
-      v += a * noise(p);
-      p = rot * p * 2.08 + vec2(1.7, 9.2);
+    float norm = 0.0;
+    for (int i = 0; i < 4; i++) {
+      v += a * vnoise(p);
+      norm += a;
+      p = ROT * p * 2.06 + vec2(13.7, 29.1);
       a *= 0.5;
     }
-    return v;
+    return v / norm;
   }
 
-  // Computes a single organic flame tongue layer with splitting/merging turbulence
-  float flameLayer(vec2 uv, float speed, float scale, float seed) {
-    vec2 p = uv;
-    // Narrow flame cone upward while swirling organically
-    float heightT = clamp(p.y, 0.0, 1.0);
-    float sway = sin(p.y * 6.5 - uTime * speed * 1.4 + seed) * 0.07 * heightT;
-    float x = (p.x - 0.5 + sway) * mix(1.15, 2.75, pow(heightT, 0.85));
+  float fbm3(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    float norm = 0.0;
+    for (int i = 0; i < 3; i++) {
+      v += a * vnoise(p);
+      norm += a;
+      p = ROT * p * 2.04 + vec2(7.3, 19.4);
+      a *= 0.5;
+    }
+    return v / norm;
+  }
 
-    // Upward turbulent advection
-    float turb1 = fbm(vec2(x * scale, p.y * scale * 0.9 - uTime * speed + seed));
-    float turb2 = fbm(vec2(x * scale * 2.1 + turb1 * 1.15, p.y * scale * 1.8 - uTime * speed * 1.45));
+  // Computes an organic, continuously curling flame tongue with zero static parts
+  float flameTongue(vec2 uv, float centerX, float baseW, float maxH, float speed, float scale, float seed, float breeze) {
+    float h = clamp((uv.y - 0.05) / maxH, 0.0, 1.25);
+    if (h <= 0.0 || h >= 1.18) {
+      return 0.0;
+    }
 
-    // Split outer licks from central flame core
-    float radial = abs(x + (turb1 - 0.5) * 0.34);
-    float envelope = 1.0 - smoothstep(0.04, 0.42 * (1.0 - heightT * 0.68), radial);
-    float verticalMask = smoothstep(0.02, 0.14, p.y) * (1.0 - smoothstep(0.38, 0.96, p.y + (turb2 - 0.5) * 0.28));
+    float t = uTime * speed;
+    // Dynamic rising sway + gentle cave air draft bending upper tips organically
+    float wave1 = sin(h * 5.8 - t * 1.65 + seed) * 0.068 * pow(h, 0.85);
+    float wave2 = cos(h * 10.2 - t * 2.45 + seed * 1.7) * 0.032 * h;
+    float draftLean = breeze * h * h;
 
-    float density = envelope * verticalMask * (0.45 + 0.95 * turb2);
-    return clamp(density, 0.0, 1.4);
+    float x = (uv.x - centerX + wave1 + wave2 + draftLean) / max(0.03, baseW * mix(1.05, 0.28, pow(clamp(h, 0.0, 1.0), 0.78)));
+
+    // Double domain-warped upward convection turbulence so internal flame structures constantly curl & split
+    vec2 pBase = vec2(x * scale * 0.55 + seed, h * scale * 0.92 - t * 1.15);
+    vec2 warp = vec2(
+      fbm3(pBase * 0.95 + vec2(2.1, -t * 0.42)) - 0.5,
+      fbm3(pBase * 0.95 + vec2(8.4, -t * 0.68)) - 0.5
+    );
+    float turb = fbm4(pBase + warp * 1.45);
+    float detail = fbm3(pBase * 1.85 + warp * 1.9 + vec2(0.0, -t * 0.55));
+
+    // Organic jagged flame silhouette with licking forks
+    float radial = abs(x + (turb - 0.5) * 1.05 + (detail - 0.5) * 0.42);
+    float profile = 1.0 - smoothstep(0.18, 1.15, radial);
+
+    // Smooth entry out of the logs & ragged tapering flame tips
+    float baseIn = smoothstep(0.0, 0.16, h + (turb - 0.5) * 0.09);
+    float tipOut = 1.0 - smoothstep(0.28, 1.05, h + (turb - 0.5) * 0.44 + (detail - 0.5) * 0.22);
+
+    float body = profile * baseIn * tipOut * (0.48 + 0.92 * turb + 0.35 * detail);
+    return clamp(body, 0.0, 1.45);
   }
 
   void main() {
-    // 3 overlapping procedural flame layers at distinct speeds & scales
-    float fBase = flameLayer(vUv, 2.3, 3.8, 0.0);
-    float fMid  = flameLayer(vUv + vec2(0.02, -0.02), 3.1, 5.4, 11.7);
-    float fLick = flameLayer(vUv + vec2(-0.02, 0.01), 3.9, 7.6, 27.3);
+    // Organic multi-frequency cave draft (matches the right-to-left cave fog flow)
+    float breeze =
+      0.042 +
+      0.036 * sin(uTime * 1.85) +
+      0.024 * cos(uTime * 3.15 + 1.1) +
+      0.015 * sin(uTime * 5.4 + 2.3);
 
-    float combined = fBase * 0.52 + fMid * 0.38 + fLick * 0.32;
+    // 5 independent, overlapping, continuously licking flame tongues (zero static core!)
+    float mainCore = flameTongue(vUv, 0.50, 0.25, 0.84, 2.55, 3.2, 1.4, breeze * 1.05);
+    float leftTongue = flameTongue(vUv, 0.415, 0.175, 0.64, 3.15, 3.9, 13.7, breeze * 1.25 - 0.03);
+    float rightTongue = flameTongue(vUv, 0.585, 0.170, 0.62, 3.45, 4.1, 27.2, breeze * 0.85 + 0.03);
+    float crownLick = flameTongue(vUv, 0.505, 0.155, 0.94, 4.25, 4.8, 41.9, breeze * 1.45);
+    float innerHeart = flameTongue(vUv, 0.50, 0.18, 0.46, 3.70, 4.4, 58.3, breeze * 0.55);
 
-    // Hot ember base intensity boost
-    float baseHeat = exp(-distance(vUv, vec2(0.5, 0.13)) * 5.2) * 0.55;
-    float heat = (combined + baseHeat * (fBase + 0.3)) * uIntensity * uFlicker;
+    // Combine tongues naturally so flames visibly split, swirl, curl, and lick upward
+    float combined =
+      mainCore * 0.54 +
+      leftTongue * 0.38 +
+      rightTongue * 0.36 +
+      crownLick * 0.34 +
+      innerHeart * 0.44;
 
-    // Physical blackbody campfire palette from Section 8:
-    // #120907 -> #FF4500 -> #FF6A00 -> #FFB52E -> #FFF4C4
-    vec3 cEmber = vec3(1.00, 0.27, 0.00); // #FF4500
-    vec3 cOrange = vec3(1.00, 0.415, 0.00); // #FF6A00
-    vec3 cGold = vec3(1.00, 0.71, 0.18); // #FFB52E
-    vec3 cCore = vec3(1.00, 0.957, 0.768); // #FFF4C4
+    // Live swirling base coal heat right where the wood logs meet (100% time-animated, zero straight edge)
+    float baseSwirl = fbm3(vec2(vUv.x * 7.5 + sin(uTime * 2.4) * 0.35, vUv.y * 6.0 - uTime * 3.2));
+    float edgeEnv =
+      smoothstep(0.03, 0.19, vUv.y + (baseSwirl - 0.5) * 0.06) *
+      smoothstep(0.02, 0.16, vUv.x) *
+      smoothstep(0.98, 0.84, vUv.x) *
+      (1.0 - smoothstep(0.88, 0.99, vUv.y));
+
+    float baseMask = exp(-length((vUv - vec2(0.50, 0.17)) * vec2(3.6, 5.4))) * edgeEnv;
+    float baseHeat = baseMask * (0.24 + 0.96 * baseSwirl) * (0.86 + 0.14 * sin(uTime * 9.2 + vUv.x * 14.0));
+
+    // Carve lively internal convection contrast so the core never blows out to a flat white blob
+    float internalCurl = fbm3(vec2((vUv.x - 0.5 + breeze * 0.5) * 6.5, vUv.y * 5.5 - uTime * 4.4));
+    float curlMod = mix(0.76, 1.18, smoothstep(0.24, 0.80, internalCurl));
+
+    float heat = (combined * curlMod + baseHeat * 0.46) * uIntensity * uFlicker * edgeEnv;
+
+    // Photorealistic blackbody campfire palette with crisp internal ribbons & licking detail
+    vec3 cCrimson = vec3(0.78, 0.10, 0.00);   // Deep incandescent crimson edge
+    vec3 cEmber   = vec3(1.00, 0.27, 0.00);   // Blazing orange-red
+    vec3 cOrange  = vec3(1.00, 0.45, 0.02);   // Vivid campfire orange
+    vec3 cGold    = vec3(1.00, 0.72, 0.14);   // Molten amber-gold curls
+    vec3 cCore    = vec3(1.00, 0.93, 0.66);   // Crisp hot cream-gold inner licks
 
     vec3 col = vec3(0.0);
-    col = mix(col, cEmber, smoothstep(0.06, 0.28, heat));
-    col = mix(col, cOrange, smoothstep(0.24, 0.52, heat));
-    col = mix(col, cGold, smoothstep(0.48, 0.80, heat));
-    col = mix(col, cCore, smoothstep(0.76, 1.15, heat));
+    col = mix(col, cCrimson, smoothstep(0.04, 0.20, heat));
+    col = mix(col, cEmber,   smoothstep(0.16, 0.40, heat));
+    col = mix(col, cOrange,  smoothstep(0.36, 0.72, heat));
+    col = mix(col, cGold,    smoothstep(0.66, 1.12, heat));
+    col = mix(col, cCore,    smoothstep(1.04, 1.62, heat));
 
-    // Subtle detached fiery wisps at top
-    float wisps = smoothstep(0.18, 0.42, fLick) * smoothstep(0.45, 0.88, vUv.y) * (1.0 - smoothstep(0.88, 0.99, vUv.y));
-    col += cOrange * wisps * 0.65 * uIntensity;
+    // Detached rising fiery wisps & tiny curling embers pinching off the top of the flame
+    float wispNoise = fbm3(vec2((vUv.x - 0.5 + breeze * 0.8) * 9.5, vUv.y * 7.5 - uTime * 5.2));
+    float wispBand = smoothstep(0.46, 0.80, vUv.y) * (1.0 - smoothstep(0.80, 0.98, vUv.y));
+    float wispX = 1.0 - smoothstep(0.04, 0.24, abs(vUv.x - 0.5 + breeze * 0.65));
+    float wisps = smoothstep(0.56, 0.84, wispNoise) * wispBand * wispX * edgeEnv;
+    col += mix(cEmber, cGold, smoothstep(0.62, 0.84, wispNoise)) * wisps * 0.95 * uIntensity;
 
-    // Soft heat shimmer aura
-    float aura = exp(-distance(vUv * vec2(1.15, 0.85), vec2(0.575, 0.26)) * 3.8) * 0.22 * uIntensity * uFlicker;
+    // Live breathing warm heat halo following the dancing flame center (strictly feathered inside quad!)
+    vec2 auraCenter = vec2(0.50 - breeze * 0.35, 0.31 + sin(uTime * 6.4) * 0.015);
+    float aura = exp(-length((vUv - auraCenter) * vec2(4.0, 3.2))) * 0.18 * uIntensity * uFlicker * edgeEnv;
     col += cEmber * aura;
 
-    float alpha = clamp((smoothstep(0.05, 0.45, heat) + wisps * 0.45 + aura * 0.5) * uOpacity, 0.0, 1.0);
+    float alpha = clamp((smoothstep(0.04, 0.40, heat) + wisps * 0.55 + aura * 0.42) * uOpacity, 0.0, 1.0);
     if (alpha < 0.006) {
       discard;
     }
@@ -111,17 +179,19 @@ const charcoalFragmentShader = /* glsl */ `
 
   varying vec2 vUv;
 
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
   }
 
-  float noise(vec2 p) {
+  float vnoise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     return mix(
-      mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+      mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+      mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x),
       u.y
     );
   }
@@ -129,12 +199,14 @@ const charcoalFragmentShader = /* glsl */ `
   float fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
+    float norm = 0.0;
     for (int i = 0; i < 4; i++) {
-      v += a * noise(p);
-      p = p * 2.15 + vec2(3.1, 5.7);
+      v += a * vnoise(p);
+      norm += a;
+      p = p * 2.12 + vec2(3.1, 5.7);
       a *= 0.5;
     }
-    return v;
+    return v / norm;
   }
 
   void main() {
@@ -142,20 +214,22 @@ const charcoalFragmentShader = /* glsl */ `
     float r = length(p);
     float radius = mix(0.10, 0.48, uSpread);
 
-    // Emissive cracks & glowing charcoal pockets inside logs
-    float cracks = abs(fbm(vUv * 16.0 + vec2(0.0, -uTime * 0.35)) - 0.5) * 2.0;
+    // Continuously breathing & rippling incandescent ember veins inside the charred logs
+    float draftWave = fbm(vUv * 5.5 + vec2(uTime * 0.55, -uTime * 0.35));
+    float cracks = abs(fbm(vUv * 15.0 + vec2(draftWave * 0.45, -uTime * 0.65)) - 0.5) * 2.0;
     float vein = 1.0 - smoothstep(0.04, 0.24, cracks);
-    float coalMask = fbm(vUv * 10.5 + vec2(2.1, 4.7));
+    float coalMask = fbm(vUv * 10.0 + vec2(uTime * 0.28 + 2.1, -uTime * 0.42 + 4.7));
     float falloff = 1.0 - smoothstep(radius * 0.22, radius, r);
 
-    float heat = falloff * (vein * 0.85 + smoothstep(0.45, 0.85, coalMask) * 0.55) * uFlicker;
+    float breathe = 0.72 + 0.28 * sin(uTime * 4.8 + draftWave * 7.0);
+    float heat = falloff * (vein * 0.85 + smoothstep(0.38, 0.82, coalMask) * 0.62) * breathe * uFlicker;
 
     vec3 col = vec3(0.0);
-    col += vec3(1.00, 0.27, 0.00) * smoothstep(0.06, 0.35, heat); // #FF4500
-    col += vec3(1.00, 0.48, 0.04) * smoothstep(0.30, 0.65, heat); // #FF6A00
-    col += vec3(1.00, 0.85, 0.45) * smoothstep(0.62, 0.98, heat); // #FFF4C4 cracks
+    col += vec3(1.00, 0.24, 0.00) * smoothstep(0.05, 0.34, heat);
+    col += vec3(1.00, 0.48, 0.04) * smoothstep(0.28, 0.64, heat);
+    col += vec3(1.00, 0.86, 0.46) * smoothstep(0.60, 0.96, heat);
 
-    float alpha = clamp(heat * uOpacity * 1.15, 0.0, 1.0);
+    float alpha = clamp(heat * uOpacity * 1.18, 0.0, 1.0);
     if (alpha < 0.01) {
       discard;
     }

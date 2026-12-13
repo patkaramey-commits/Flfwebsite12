@@ -1,7 +1,7 @@
 import * as THREE from '../vendor.js';
 import { createVolumetricSparkMaterial } from '../shaders/sparkShader.js';
 import { createEmberParticleMaterial } from '../shaders/emberParticleShader.js';
-import { createCollisionStreakMaterial, createCollisionFlashMaterial, createBokehDustMaterial, } from '../shaders/collisionSparkShader.js';
+import { createCollisionStreakMaterial, createCollisionFlashMaterial, createBokehDustMaterial, createFallingTrailMaterial, } from '../shaders/collisionSparkShader.js';
 function createSoftGlowTexture() {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
@@ -89,19 +89,19 @@ function buildEmberGroupPoints(count, depthGroup, pixelRatio) {
     return { points, geo, mat };
 }
 function buildCollisionSparkInstancedGeo(isMobile) {
-    const baseQuad = new THREE.PlaneGeometry(1, 1);
+    // 10-segment ribbon along Y so vertex shader bends every spark along its true curved ballistic arc
+    const baseQuad = new THREE.PlaneGeometry(1, 1, 1, 10);
     const geo = new THREE.InstancedBufferGeometry();
     geo.index = baseQuad.index;
     geo.attributes.position = baseQuad.attributes.position;
     geo.attributes.uv = baseQuad.attributes.uv;
-    const primaryCount = isMobile ? 120 : 285;
-    const liveCount = isMobile ? 42 : 95;
+    const primaryCount = isMobile ? 135 : 260;
+    const liveCount = isMobile ? 48 : 96;
     const totalCount = primaryCount + liveCount;
     geo.instanceCount = totalCount;
     const aVel = new Float32Array(totalCount * 3);
     const aParams = new Float32Array(totalCount * 4); // delay, life, drag, widthScale
     const aMisc = new Float32Array(totalCount * 4); // lengthScale, seed, isFragment, burstMode
-    // Deterministic pseudo-random generator (organic non-uniform clusters, never circular rings)
     const hash = (n) => {
         const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
         return s - Math.floor(s);
@@ -115,75 +115,80 @@ function buildCollisionSparkInstancedGeo(isMobile) {
         const r5 = hash(i * 11.3 + 19.3);
         const r6 = hash(i * 14.9 + 29.1);
         const r7 = hash(i * 19.7 + 41.9);
-        // Natural grazing flint-strike angular distribution:
-        // Biased into irregular directional jets (up-left, down-right, outward radial sprays)
-        // avoiding uniform circular rings or spirals.
+        // Authentic grazing flint-strike ejection cones:
+        // Varied wide shear arcs + curling drifting embers + delicate diagonal cascades (zero uniform rain-curtain!)
         let theta;
         if (r1 < 0.34) {
-            // Upper-left & upper-right energetic glancing sprays
-            const side = r2 < 0.5 ? 0.0 : Math.PI;
-            theta = side + (r3 - 0.35) * 1.15 + (r2 < 0.5 ? 0.35 : -0.35);
+            // Sweeping curved cascade arching outward & down between the hands
+            theta = -Math.PI * 0.5 + (r2 - 0.5) * 2.15 + (r3 - 0.5) * 0.42;
         }
-        else if (r1 < 0.68) {
-            // Downward-sweeping gravity-assisted cascade fan
-            theta = -Math.PI * 0.5 + (r2 - 0.5) * 2.15;
+        else if (r1 < 0.76) {
+            // Glancing left/right shear jets angled organically out from the stone contact seam
+            const side = r2 < 0.50 ? 0.0 : Math.PI;
+            theta = side + (r3 - 0.52) * 1.18;
         }
         else {
-            // Wide irregular 360-degree scatter with clumped jitter
-            theta = r2 * Math.PI * 2 + (r3 - 0.5) * 0.85;
+            // High-energy upward/diagonal stray arcs that curl gracefully under gravity
+            theta = Math.PI * 0.5 + (r2 - 0.5) * 2.35;
         }
-        // Power-law speed distribution: wide high-speed fiery needles + arcing mid sparks + tumbling glowing fragments
-        const isFragment = !isLive && r4 > 0.85;
-        const isFastNeedle = !isFragment && r4 < 0.46;
+        // Rich photographic mix: ~40% fluttering glowing ember flecks, ~36% delicate curved arcs, ~24% crisp glancing filaments
+        const isFragment = r4 > 0.60;
+        const isFastArc = !isFragment && r4 < 0.26;
         let speed;
         if (isLive) {
-            speed = 1.85 + Math.pow(r5, 1.2) * 4.8;
+            speed = isFragment ? 0.9 + r5 * 2.2 : 1.6 + Math.pow(r5, 1.15) * 3.4;
         }
         else if (isFragment) {
-            speed = 1.45 + r5 * 3.1;
+            speed = 0.85 + Math.pow(r5, 0.95) * 3.1;
         }
-        else if (isFastNeedle) {
-            speed = 4.6 + Math.pow(r5, 0.82) * 7.2;
+        else if (isFastArc) {
+            speed = 3.4 + Math.pow(r5, 0.9) * 3.9;
         }
         else {
-            speed = 2.1 + Math.pow(r5, 1.1) * 4.6;
+            speed = 1.65 + Math.pow(r5, 1.1) * 3.0;
         }
-        // 3D depth spray (some sparks fly slightly toward camera, some deeper into cave)
-        const zAngle = (r6 - 0.48) * 1.05;
+        // 3D depth spray (toward camera & deeper into dark cave)
+        const zAngle = (r6 - 0.46) * 1.25;
         const cosZ = Math.cos(zAngle);
         const vx = Math.cos(theta) * cosZ * speed;
-        const vy = Math.sin(theta) * cosZ * speed + (isFastNeedle ? 0.85 : 0.35);
-        const vz = Math.sin(zAngle) * speed * 0.58;
+        const vy = Math.sin(theta) * cosZ * speed + (isFastArc ? 1.15 : 0.62);
+        const vz = Math.sin(zAngle) * speed * 0.68;
         aVel[i * 3] = vx;
         aVel[i * 3 + 1] = vy;
         aVel[i * 3 + 2] = vz;
         const delay = isLive
-            ? r7 * 0.12
-            : isFastNeedle
-                ? r7 * 0.032
-                : 0.01 + r7 * 0.085;
+            ? r7 * 0.14
+            : isFastArc
+                ? r7 * 0.036
+                : 0.008 + r7 * 0.105;
         const life = isLive
-            ? 0.28 + r3 * 0.38
+            ? 0.24 + r3 * 0.40
             : isFragment
-                ? 0.58 + r3 * 0.52
-                : isFastNeedle
-                    ? 0.32 + r3 * 0.42
-                    : 0.46 + r3 * 0.56;
-        const drag = isFragment ? 0.48 + r6 * 0.45 : isFastNeedle ? 1.15 + r6 * 1.05 : 0.78 + r6 * 0.72;
+                ? 0.44 + r3 * 0.62
+                : isFastArc
+                    ? 0.24 + r3 * 0.30
+                    : 0.34 + r3 * 0.46;
+        // Stronger aerodynamic drag on lighter sparks makes them decelerate & swirl naturally like real flint iron-oxide sparks
+        const drag = isFragment
+            ? 1.15 + r6 * 1.15
+            : isFastArc
+                ? 1.65 + r6 * 1.30
+                : 1.35 + r6 * 1.15;
         const widthScale = isFragment
-            ? 0.82 + r6 * 0.92
-            : isFastNeedle
-                ? 0.48 + r6 * 0.52
-                : 0.62 + r6 * 0.74;
+            ? 0.65 + r6 * 0.80
+            : isFastArc
+                ? 0.36 + r6 * 0.38
+                : 0.46 + r6 * 0.54;
         aParams[i * 4] = delay;
         aParams[i * 4 + 1] = life;
         aParams[i * 4 + 2] = drag;
         aParams[i * 4 + 3] = widthScale;
+        // Crisp, natural high-speed cinema exposure streaks instead of thick uniform rain needles
         const lengthScale = isFragment
-            ? 0.45
-            : isFastNeedle
-                ? 1.25 + r2 * 1.35
-                : 0.82 + r2 * 0.92;
+            ? 0.34
+            : isFastArc
+                ? 0.62 + r2 * 0.56
+                : 0.40 + r2 * 0.48;
         aMisc[i * 4] = lengthScale;
         aMisc[i * 4 + 1] = r1 * 0.63 + r7 * 0.37;
         aMisc[i * 4 + 2] = isFragment ? 1.0 : 0.0;
@@ -194,6 +199,40 @@ function buildCollisionSparkInstancedGeo(isMobile) {
     geo.setAttribute('aMisc', new THREE.InstancedBufferAttribute(aMisc, 4));
     return geo;
 }
+function buildFallingTrailInstancedGeo(isMobile) {
+    // 6-segment curved ribbon per ember so every trailing spark filament bends organically on cave air currents
+    const baseQuad = new THREE.PlaneGeometry(1, 1, 1, 6);
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.index = baseQuad.index;
+    geo.attributes.position = baseQuad.attributes.position;
+    geo.attributes.uv = baseQuad.attributes.uv;
+    const count = isMobile ? 64 : 118;
+    geo.instanceCount = count;
+    const aTrailData = new Float32Array(count * 4);
+    const aTrailSeed = new Float32Array(count * 3);
+    const hash = (n) => {
+        const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+        return s - Math.floor(s);
+    };
+    for (let i = 0; i < count; i++) {
+        const r1 = hash(i * 2.3 + 0.7);
+        const r2 = hash(i * 4.7 + 3.1);
+        const r3 = hash(i * 7.9 + 8.3);
+        const r4 = hash(i * 11.1 + 14.9);
+        const r5 = hash(i * 15.7 + 23.1);
+        const isCinder = r3 > 0.54 ? 1.0 : 0.0;
+        aTrailData[i * 4] = i / count + (r1 - 0.5) * 0.06; // phase01
+        aTrailData[i * 4 + 1] = (r2 - 0.5) * (isCinder > 0.5 ? 0.65 : 0.24); // lateral wind spread
+        aTrailData[i * 4 + 2] = isCinder > 0.5 ? (0.48 + r4 * 0.68) : (0.42 + r4 * 0.62); // widthScale
+        aTrailData[i * 4 + 3] = isCinder; // kind
+        aTrailSeed[i * 3] = r1;
+        aTrailSeed[i * 3 + 1] = r4;
+        aTrailSeed[i * 3 + 2] = (r5 - 0.5) * 0.28; // depth spread
+    }
+    geo.setAttribute('aTrailData', new THREE.InstancedBufferAttribute(aTrailData, 4));
+    geo.setAttribute('aTrailSeed', new THREE.InstancedBufferAttribute(aTrailSeed, 3));
+    return geo;
+}
 export class ParticleSystem {
     group = new THREE.Group();
     glowTex;
@@ -202,10 +241,8 @@ export class ParticleSystem {
     heroSparkMesh;
     heroSparkMat;
     heroHaloSprite;
-    // Delicate falling spark trail
-    trailCount;
+    // GPU-animated curved incandescent falling ember stream (replaces uniform round polka-dots)
     trailGeo;
-    trailPos;
     trailMat;
     trailPoints;
     // GPU-accelerated Photorealistic Stone Collision Spark Streaks + Central Ignition Core (Scene 01)
@@ -236,7 +273,6 @@ export class ParticleSystem {
     constructor(isMobile) {
         this.glowTex = createSoftGlowTexture();
         this.smokeTex = createSmokeTexture();
-        this.trailCount = isMobile ? 38 : 72;
         this.dustCount = isMobile ? 54 : 115;
         this.smokeCount = isMobile ? 10 : 20;
         const pr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
@@ -257,32 +293,10 @@ export class ParticleSystem {
         this.heroHaloSprite = new THREE.Sprite(haloMat);
         this.heroHaloSprite.renderOrder = 19;
         this.group.add(this.heroHaloSprite, this.heroSparkMesh);
-        // 2. Irregular glowing ember trail streaming upward behind the falling spark
-        this.trailCount = isMobile ? 52 : 96;
-        this.trailPos = new Float32Array(this.trailCount * 3);
-        const trailColors = new Float32Array(this.trailCount * 3);
-        for (let i = 0; i < this.trailCount; i++) {
-            const f = i / Math.max(1, this.trailCount - 1);
-            // Warm white-gold near the spark core tapering to rich molten amber-orange higher up
-            const c = new THREE.Color().setRGB(1.0, THREE.MathUtils.lerp(0.88, 0.36, Math.pow(f, 0.72)), THREE.MathUtils.lerp(0.55, 0.05, Math.pow(f, 0.62)));
-            trailColors[i * 3] = c.r;
-            trailColors[i * 3 + 1] = c.g;
-            trailColors[i * 3 + 2] = c.b;
-        }
-        this.trailGeo = new THREE.BufferGeometry();
-        this.trailGeo.setAttribute('position', new THREE.BufferAttribute(this.trailPos, 3));
-        this.trailGeo.setAttribute('color', new THREE.BufferAttribute(trailColors, 3));
-        this.trailMat = new THREE.PointsMaterial({
-            map: this.glowTex,
-            vertexColors: true,
-            size: 0.072,
-            transparent: true,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            depthTest: false,
-            opacity: 0,
-        });
-        this.trailPoints = new THREE.Points(this.trailGeo, this.trailMat);
+        // 2. GPU-accelerated fine velocity-stretched falling spark filaments & swirling micro-embers
+        this.trailGeo = buildFallingTrailInstancedGeo(isMobile);
+        this.trailMat = createFallingTrailMaterial();
+        this.trailPoints = new THREE.Mesh(this.trailGeo, this.trailMat);
         this.trailPoints.frustumCulled = false;
         this.trailPoints.renderOrder = 18;
         this.group.add(this.trailPoints);
@@ -379,77 +393,68 @@ export class ParticleSystem {
     }
     setAspect(aspect) {
         this.collisionStreaksMat.uniforms.uAspect.value = aspect;
+        this.trailMat.uniforms.uAspect.value = aspect;
     }
     update(progress, time, camera, strikeOriginWorld, heroSparkWorld, heroSparkOpacity, heroSparkScale, heroSparkStreak, fireCenterWorld, fireIntensity, strikeFlashIntensity, dofStrength, portalSurge = 0, shadowsEmberYOffset = 0, shadowsEmberZOffset = 0, emberFade = 1) {
-        // 1. Volumetric Hero Falling Spark (preserved transition into Scene 02 & Scene 03)
+        // 1. Single Unified Living Molten Hero Spark (organic flame-ember, zero flat horizontal flare!)
         this.heroSparkMesh.visible = heroSparkOpacity > 0.008;
         this.heroHaloSprite.visible = heroSparkOpacity > 0.008;
+        const heroScaleY = heroSparkScale * 1.38;
+        const heroScaleX = heroScaleY * 0.78;
+        const heroCoreWorldY = heroSparkWorld.y - 0.26 * heroScaleY;
         if (this.heroSparkMesh.visible) {
             this.heroSparkMesh.position.copy(heroSparkWorld);
             this.heroSparkMesh.quaternion.copy(camera.quaternion);
-            this.heroSparkMesh.scale.set(heroSparkScale, heroSparkScale * 1.65, 1);
+            this.heroSparkMesh.scale.set(heroScaleX, heroScaleY, 1);
             this.heroSparkMat.uniforms.uTime.value = time;
             this.heroSparkMat.uniforms.uOpacity.value = heroSparkOpacity;
             this.heroSparkMat.uniforms.uStreak.value = heroSparkStreak;
             this.heroSparkMat.uniforms.uIntensity.value =
-                1.15 + 0.55 * THREE.MathUtils.smoothstep(progress, 0.17, 0.27);
-            this.heroHaloSprite.position.set(heroSparkWorld.x, heroSparkWorld.y - heroSparkScale * 0.16, heroSparkWorld.z - 0.02);
+                1.04 + 0.28 * THREE.MathUtils.smoothstep(progress, 0.18, 0.34);
+            // Subtle warm ambient halo centered directly on the live ember nucleus
+            this.heroHaloSprite.position.set(heroSparkWorld.x, heroCoreWorldY, heroSparkWorld.z - 0.02);
             this.heroHaloSprite.scale.setScalar(heroSparkScale * 0.92);
-            this.heroHaloSprite.material.opacity = heroSparkOpacity * 0.17;
+            this.heroHaloSprite.material.opacity = heroSparkOpacity * 0.085;
         }
-        // 2. Tapering irregular glowing ember trail streaming behind the falling spark
-        // Only unfurls once the hands part and the spark begins descending (never shoots upward through Scene 01 title!)
-        const trailUnfurl = THREE.MathUtils.smoothstep(progress, 0.275, 0.365);
+        // 2. GPU-Animated Incandescent Falling Ember Filaments & Swirling Micro-Sparks
+        // Begins gently as the spark separates from the parting flint stones and blossoms fully during descent
+        const trailUnfurl = THREE.MathUtils.smoothstep(progress, 0.22, 0.34);
         const trailVis = trailUnfurl *
-            (1.0 - THREE.MathUtils.smoothstep(progress, 0.64, 0.685));
-        this.trailMat.opacity = trailVis * 0.92;
+            (1.0 - THREE.MathUtils.smoothstep(progress, 0.625, 0.665));
         this.trailPoints.visible = trailVis > 0.01;
         if (this.trailPoints.visible) {
-            const wakeLength = (0.55 + heroSparkStreak * 1.15) * (0.25 + trailUnfurl * 0.75);
-            for (let i = 0; i < this.trailCount; i++) {
-                const f = i / Math.max(1, this.trailCount - 1);
-                const fSpread = Math.pow(f, 0.82);
-                // Organic ascending ember ribbon with irregular scatter (tight near teardrop core, drifting wider above)
-                const seedA = Math.sin(i * 19.37 + 1.1);
-                const seedB = Math.cos(i * 31.13 + 4.7);
-                const seedC = Math.sin(i * 47.91 + 2.3);
-                const isPeelOff = (i % 3 === 0) ? 2.15 : 0.78;
-                const ribbonSway = Math.sin(time * 4.2 + f * 7.2) * 0.085 * fSpread;
-                const driftX = (seedA * 0.14 + Math.sin(time * 2.9 + i * 2.1) * 0.055) * fSpread * isPeelOff;
-                const driftZ = seedB * 0.12 * fSpread;
-                const jitterY = seedC * 0.16 * fSpread;
-                const riseY = Math.pow(f, 1.18) * (1.25 + 3.55 * wakeLength) + jitterY;
-                this.trailPos[i * 3] = heroSparkWorld.x + ribbonSway + driftX;
-                this.trailPos[i * 3 + 1] = heroSparkWorld.y - 0.06 + riseY;
-                this.trailPos[i * 3 + 2] = heroSparkWorld.z + driftZ;
-            }
-            this.trailGeo.attributes.position.needsUpdate = true;
+            const wakeLength = (0.35 + heroSparkStreak * 1.15) * (0.25 + trailUnfurl * 0.75);
+            this.trailMat.uniforms.uSparkPos.value.set(heroSparkWorld.x, heroCoreWorldY, heroSparkWorld.z);
+            this.trailMat.uniforms.uTime.value = time;
+            this.trailMat.uniforms.uOpacity.value = trailVis * 0.95;
+            this.trailMat.uniforms.uWakeLength.value = wakeLength;
         }
-        // 3a. GPU-Accelerated Stone Collision Spark Burst (synchronized to flint impact P = 0.132 -> 0.33)
+        // 3a. GPU-Accelerated Continuous Stone-Kindling Spark Shower (never freezes statically!)
         const burstNorm = THREE.MathUtils.clamp((progress - 0.130) / 0.195, 0, 1);
         const burstTime = burstNorm * 0.98;
         const burstOpacity = THREE.MathUtils.smoothstep(progress, 0.134, 0.154) *
-            (1.0 - THREE.MathUtils.smoothstep(progress, 0.27, 0.34));
-        // Subtle live micro-sparks strictly inside peak contact zone (never continuous explosions)
-        const liveContact = THREE.MathUtils.smoothstep(progress, 0.145, 0.168) *
-            (1.0 - THREE.MathUtils.smoothstep(progress, 0.205, 0.245));
+            (1.0 - THREE.MathUtils.smoothstep(progress, 0.26, 0.33));
+        const liveContact = THREE.MathUtils.smoothstep(progress, 0.138, 0.162) *
+            (1.0 - THREE.MathUtils.smoothstep(progress, 0.215, 0.265));
         this.collisionStreaksMesh.visible = burstOpacity > 0.006;
         if (this.collisionStreaksMesh.visible) {
             this.collisionStreaksMat.uniforms.uOrigin.value.copy(strikeOriginWorld);
             this.collisionStreaksMat.uniforms.uBurstTime.value = burstTime;
             this.collisionStreaksMat.uniforms.uTime.value = time;
-            this.collisionStreaksMat.uniforms.uLiveIntensity.value = liveContact * 0.85;
-            this.collisionStreaksMat.uniforms.uOpacity.value = burstOpacity;
+            this.collisionStreaksMat.uniforms.uLiveIntensity.value = liveContact * 1.15;
+            this.collisionStreaksMat.uniforms.uOpacity.value = burstOpacity * 1.12;
         }
-        // 3b. Compact White-Hot Central Ignition Core right at flint impact seam
-        this.collisionFlashMesh.visible = strikeFlashIntensity > 0.006;
+        // 3b. Dynamic Crackling Flint-Seam Kindling Shimmer (subtle & electric — NO static orb, NO flat flare!)
+        const impactOnlyFade = 1.0 - THREE.MathUtils.smoothstep(progress, 0.172, 0.212);
+        const visualFlash = strikeFlashIntensity * impactOnlyFade;
+        this.collisionFlashMesh.visible = visualFlash > 0.006;
         if (this.collisionFlashMesh.visible) {
-            const flashSize = 0.46 + strikeFlashIntensity * 0.24;
+            const flashSize = 0.46 + visualFlash * 0.22;
             this.collisionFlashMesh.position.copy(strikeOriginWorld);
             this.collisionFlashMesh.quaternion.copy(camera.quaternion);
-            this.collisionFlashMesh.scale.set(flashSize, flashSize, 1);
+            this.collisionFlashMesh.scale.set(flashSize * 0.84, flashSize * 1.18, 1);
             this.collisionFlashMat.uniforms.uTime.value = time;
-            this.collisionFlashMat.uniforms.uIntensity.value = strikeFlashIntensity * 0.92;
+            this.collisionFlashMat.uniforms.uIntensity.value = visualFlash * 0.68;
         }
         // 4. Depth-Aware Optical Bokeh Atmospheric Dust Motes (Scenes 01 & 02)
         const dustVis = 1.0 - THREE.MathUtils.smoothstep(progress, 0.55, 0.72);

@@ -164,12 +164,13 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 64px 24px 20px;
+      padding: 64px 24px 52px;
       background:
         radial-gradient(1100px 680px at 50% 24%, rgba(48,34,25,.78), transparent 70%),
         radial-gradient(760px 440px at 50% 58%, rgba(48,34,25, 0.44), transparent 72%),
         linear-gradient(180deg, var(--cave-brown) 0%, var(--bg-obsidian) 52%, var(--bg-obsidian) 100%);
-      overflow: hidden;
+      overflow-y: auto;
+      overflow-x: hidden;
       transition: opacity 0.55s var(--ease-cinema), transform 0.65s var(--ease-cinema), filter 0.55s var(--ease-cinema);
     }
 
@@ -230,11 +231,11 @@
       position: relative;
       width: 100%;
       max-width: 1180px;
-      height: clamp(205px, 33vh, 320px);
+      height: clamp(208px, 31vh, 300px);
       display: flex;
       align-items: flex-end;
       justify-content: center;
-      padding-bottom: 10px;
+      padding-bottom: 6px;
       pointer-events: none;
       flex-shrink: 0;
     }
@@ -251,7 +252,7 @@
       flex-direction: column;
       align-items: center;
       justify-content: flex-start;
-      padding-top: 8px;
+      padding-top: 2px;
       text-align: center;
       z-index: 1;
     }
@@ -265,13 +266,13 @@
       letter-spacing: 0.26em;
       text-transform: uppercase;
       color: rgba(255, 212, 138, 0.86);
-      margin-bottom: 14px;
+      margin-bottom: clamp(18px, 2.8vh, 28px);
     }
 
     .hero-title-giant {
       font-family: var(--font-display);
       font-weight: 600;
-      font-size: clamp(68px, 12.6vw, 180px);
+      font-size: clamp(68px, min(12vw, 18vh), 172px);
       line-height: 0.85;
       letter-spacing: -0.03em;
       color: rgba(244, 233, 215, 0.22);
@@ -282,7 +283,7 @@
     .hero-camera-layer {
       position: relative;
       z-index: 3;
-      width: clamp(190px, 22vw, 285px);
+      width: clamp(160px, min(19.5vw, 23.5vh), 250px);
       filter: drop-shadow(0 24px 32px rgba(0, 0, 0, 0.52));
     }
 
@@ -312,14 +313,14 @@
     /* Studio Text Space & Quick Actions between Camera and Folders */
     .studio-intro-bar {
       position: relative;
-      z-index: 9;
+      z-index: 16;
       display: flex;
       flex-direction: column;
       align-items: center;
       text-align: center;
       max-width: 660px;
-      margin: 4px auto 10px;
-      gap: 10px;
+      margin: 8px auto clamp(24px, 3.8vh, 44px);
+      gap: 12px;
       flex-shrink: 0;
     }
 
@@ -334,16 +335,22 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 10px;
+      gap: 12px;
       flex-wrap: wrap;
+    }
+
+    .studio-cta-row .pill-btn {
+      height: 38px;
+      padding: 0 18px;
+      font-size: 12.5px;
     }
 
     .studio-reel-btn {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      height: 36px;
-      padding: 0 18px;
+      height: 38px;
+      padding: 0 20px;
       border-radius: 999px;
       border: 1px solid rgba(255, 212, 138, 0.55);
       background: var(--ivory);
@@ -351,6 +358,7 @@
       font-family: inherit;
       font-size: 12.5px;
       font-weight: 700;
+      white-space: nowrap;
       cursor: pointer;
       box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
       transition: transform 0.18s var(--ease-cinema), background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
@@ -373,7 +381,7 @@
       z-index: 10;
       width: 100%;
       max-width: 1120px;
-      padding: 4px 16px 26px;
+      padding: 14px 16px 24px;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -400,7 +408,7 @@
       background: transparent;
       font-family: inherit;
       text-align: left;
-      padding: 14px 4px 4px;
+      padding: 18px 4px 4px;
       transition: transform 0.45s var(--ease-cinema);
       touch-action: manipulation;
     }
@@ -413,7 +421,7 @@
       position: relative;
       width: 100%;
       max-width: 310px;
-      height: clamp(178px, 23vh, 226px);
+      height: clamp(168px, 22vh, 214px);
       transition: transform 0.42s var(--ease-cinema), filter 0.42s var(--ease-cinema);
     }
 
@@ -455,16 +463,17 @@
       position: absolute;
       left: 14px;
       right: 14px;
-      top: 10px;
-      bottom: 34px;
+      top: 8px;
+      bottom: 24px;
       pointer-events: none;
     }
 
     .f-card {
       position: absolute;
       left: 50%;
-      bottom: 8px;
-      width: 68%;
+      bottom: 6px;
+      width: 58%;
+      max-height: 76%;
       aspect-ratio: 4 / 3;
       border-radius: 12px;
       overflow: hidden;
@@ -482,21 +491,21 @@
       display: block;
     }
 
-    .f-card-1 { transform: translateX(-64%) translateY(-10px) rotate(-9deg); z-index: 1; }
-    .f-card-2 { transform: translateX(-36%) translateY(-14px) rotate(9deg); z-index: 2; }
-    .f-card-3 { width: 72%; transform: translateX(-50%) translateY(-20px) rotate(0deg); z-index: 3; }
+    .f-card-1 { transform: translateX(-62%) translateY(-6px) rotate(-8deg); z-index: 1; }
+    .f-card-2 { transform: translateX(-38%) translateY(-8px) rotate(8deg); z-index: 2; }
+    .f-card-3 { width: 62%; transform: translateX(-50%) translateY(-12px) rotate(0deg); z-index: 3; }
 
     .folder-item:hover .f-card-1,
     .folder-item:focus-visible .f-card-1 {
-      transform: translateX(-72%) translateY(-34px) rotate(-13deg) scale(1.03);
+      transform: translateX(-70%) translateY(-22px) rotate(-12deg) scale(1.03);
     }
     .folder-item:hover .f-card-2,
     .folder-item:focus-visible .f-card-2 {
-      transform: translateX(-28%) translateY(-38px) rotate(13deg) scale(1.03);
+      transform: translateX(-30%) translateY(-24px) rotate(12deg) scale(1.03);
     }
     .folder-item:hover .f-card-3,
     .folder-item:focus-visible .f-card-3 {
-      transform: translateX(-50%) translateY(-48px) rotate(0deg) scale(1.06);
+      transform: translateX(-50%) translateY(-30px) rotate(0deg) scale(1.05);
       box-shadow: 0 20px 36px rgba(8, 12, 18, 0.45);
     }
 
@@ -1998,11 +2007,11 @@
       .p-dot.is-active { width: 28px; }
     }
 
-    @media (max-height: 700px) and (min-width: 761px) {
+    @media (max-height: 760px) and (min-width: 761px) {
       #landing-stage {
         overflow-y: auto;
         justify-content: flex-start;
-        padding-top: 66px;
+        padding-bottom: 36px;
       }
       .cinema-hud-bar { display: none; }
     }
